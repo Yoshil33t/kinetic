@@ -1737,6 +1737,7 @@
       } catch (e) {}
       tgLoadCloud(() => {
         loadDB();
+        migrateHistoryIfNeeded();
         initStrengthSel();
         renderAll();
       });
@@ -1946,29 +1947,61 @@
       const targetSum = plan.sets * plan.reps;
       const minPassSum = Math.max(1, targetSum - (plan.sets >= 3 ? 1 : 0));
       const [lo] = ex.range || [8, 10];
+      const minSetRep = Math.max(1, plan.reps - 1);
+      const isHarderLoad = (a, b) => ex.assisted ? (a < b) : (a > b);
 
-      // Support optional lighter warm-up set(s) logged before all full working sets
-      let workSets = completedSets;
+      // Select best plan.sets sets so extra working sets or lighter warm-ups never penalize a completed plan
+      let planSets = completedSets;
+      let extraPool = [];
       if (completedSets.length > plan.sets) {
-        const tail = completedSets.slice(-plan.sets);
-        const tailW = tail.map(z => z[0]);
-        const lead = completedSets.slice(0,-plan.sets);
-        const lighter = lead.every(([w]) => ex.assisted ? w > tailW[0] : w < tailW[0]);
-        if (tailW.length && Math.min(...tailW) === Math.max(...tailW) && (lighter || !isFirstTime)) {
-          workSets = tail;
-        }
+        const indexed = completedSets.map((s, idx) => ({ s, idx }));
+        const tierOf = ([w, rp]) => {
+          if (rp >= plan.reps) return 3;
+          if (rp >= minSetRep) return 2;
+          if (!isFirstTime && !isDeload(t) && isHarderLoad(w, plan.w) && rp >= lo) return 1;
+          return 0;
+        };
+        indexed.sort((a, b) => {
+          const td = tierOf(b.s) - tierOf(a.s);
+          if (td !== 0) return td;
+          if (a.s[0] !== b.s[0]) return ex.assisted ? (a.s[0] - b.s[0]) : (b.s[0] - a.s[0]);
+          if (b.s[1] !== a.s[1]) return b.s[1] - a.s[1];
+          return a.idx - b.idx;
+        });
+        planSets = indexed.slice(0, plan.sets).sort((a, b) => a.idx - b.idx).map(x => x.s);
+        extraPool = indexed.slice(plan.sets).sort((a, b) => a.idx - b.idx).map(x => x.s);
       }
 
-      const weights = workSets.map(z => z[0]);
-      const repsArr = workSets.map(z => z[1]);
+      const weights = planSets.map(z => z[0]);
+      const repsArr = planSets.map(z => z[1]);
       const minCheckedW = weights.length ? Math.min(...weights) : 0;
       const maxCheckedW = weights.length ? Math.max(...weights) : 0;
+      const bestW = weights.length ? (ex.assisted ? minCheckedW : maxCheckedW) : 0;
       const isBodyweightPlan = !!(ex.bare && plan.w === 0 && maxCheckedW === 0);
       const weightConsistent = isBodyweightPlan ? true : (weights.length > 0 && minCheckedW === maxCheckedW);
-      const setsBalanced = repsArr.length >= plan.sets && Math.min(...repsArr) >= Math.max(1, plan.reps - 1);
-      const confirmedW = weightConsistent ? maxCheckedW : 0;
-      const confirmedSum = workSets.reduce((s, z) => s + z[1], 0);
-      const workSetCount = workSets.length;
+      const setsBalanced = repsArr.length >= plan.sets && Math.min(...repsArr) >= minSetRep;
+      const confirmedW = weightConsistent ? bestW : 0;
+      const confirmedSum = planSets.reduce((s, z) => s + z[1], 0);
+      const planSetCount = planSets.length;
+      const shortBy = Math.max(0, targetSum - confirmedSum);
+
+      // Count extra working sets (excluding lighter warm-up sets) and qualifying uniform working sets
+      const refW = weightConsistent ? confirmedW : bestW;
+      const extraWorkingSets = extraPool.filter(([w]) => {
+        if (isBodyweightPlan) return true;
+        return ex.assisted ? (w <= refW) : (w >= refW);
+      });
+      const extraSetsCount = extraWorkingSets.length;
+
+      const qualifyingSetCount = weightConsistent
+        ? completedSets.filter(([w, rp]) => {
+            const sameW = isBodyweightPlan ? (w === 0) : (w === confirmedW);
+            const repOk = rp >= minSetRep || (!isFirstTime && !isDeload(t) && isHarderLoad(w, plan.w) && rp >= lo);
+            return sameW && repOk;
+          }).length
+        : planSetCount;
+      const workSetCount = Math.max(planSetCount, qualifyingSetCount);
+
       const weightBelowPlan = ex.assisted
         ? (!isFirstTime && !isDeload(t) && weights.length > 0 && maxCheckedW > plan.w)
         : (!(ex.bare && plan.w === 0) && !isFirstTime && !isDeload(t) && weights.length > 0 && minCheckedW < plan.w);
@@ -1987,14 +2020,83 @@
         minPassSum,
         minCheckedW,
         maxCheckedW,
+        bestW,
         weightConsistent,
         setsBalanced,
         confirmedW,
         confirmedSum,
+        planSetCount,
+        extraSetsCount,
+        qualifyingSetCount,
         workSetCount,
+        shortBy,
         weightBelowPlan,
         isManualStepUp
       };
+    }
+
+    function classifyPlanExecution(metrics, plan, ex, rpe, completedSets) {
+      if (rpe === 'skip') {
+        return { planStatus: 'skip', planLabel: 'Пропуск', planTone: '', progReady: false, compState: 'skip' };
+      }
+      if (!completedSets.length) {
+        return { planStatus: 'pending', planLabel: '', planTone: '', progReady: false, compState: 'pending' };
+      }
+      const repsPlanDone = metrics.setsBalanced && metrics.confirmedSum >= metrics.minPassSum;
+      if (metrics.isManualStepUp) {
+        const isOver = metrics.extraSetsCount > 0 || metrics.confirmedSum > metrics.targetSum;
+        const planLabel = metrics.extraSetsCount > 0 && metrics.confirmedSum <= metrics.targetSum
+          ? `План выполнен + ${metrics.extraSetsCount === 1 ? 'доп. подход' : metrics.extraSetsCount + ' доп. подх.'}`
+          : (isOver ? 'План перевыполнен' : 'План выполнен');
+        return { planStatus: isOver ? 'over' : 'done', planLabel, planTone: 'pill-accent', progReady: true, compState: 'full' };
+      }
+      if (repsPlanDone && !metrics.weightConsistent) {
+        return {
+          planStatus: 'done_mixed',
+          planLabel: 'План повторений выполнен · разные веса',
+          planTone: 'pill-amber',
+          progReady: false,
+          compState: 'mixed'
+        };
+      }
+      if (repsPlanDone && metrics.weightConsistent && !metrics.weightBelowPlan) {
+        const isOver = metrics.extraSetsCount > 0 || metrics.confirmedSum > metrics.targetSum;
+        const planLabel = metrics.extraSetsCount > 0 && metrics.confirmedSum <= metrics.targetSum
+          ? `План выполнен + ${metrics.extraSetsCount === 1 ? 'доп. подход' : metrics.extraSetsCount + ' доп. подх.'}`
+          : (isOver ? 'План перевыполнен' : 'План выполнен');
+        return { planStatus: isOver ? 'over' : 'done', planLabel, planTone: 'pill-accent', progReady: true, compState: 'full' };
+      }
+      let planLabel = 'Недобор';
+      if (metrics.weightBelowPlan) planLabel = `Вес ниже плана (${fmt(metrics.minCheckedW)} < ${fmt(plan.w)} кг)`;
+      else if (metrics.shortBy > 0) planLabel = `Недобор ${metrics.shortBy} повт.`;
+      else if (completedSets.length < plan.sets) planLabel = `Недобор подх. ${completedSets.length}/${plan.sets}`;
+      return { planStatus: 'short', planLabel, planTone: 'pill-coral', progReady: false, compState: 'partial' };
+    }
+
+    function renderLiveSumLine(m) {
+      if (m.isManualStepUp) {
+        const avgR = Math.round(m.confirmedSum / Math.max(1, m.planSetCount));
+        return `Повышение базы: <strong>${fmt(m.confirmedW)} кг · ${m.planSetCount}×${avgR}</strong> (диапазон ${m.ex.range[0]}–${m.ex.range[1]}) ✓`;
+      }
+      const baseTxt = `Объём: <strong>${m.actualSum} / ${m.targetSum}</strong> повт.`;
+      if (m.planStatus === 'over') {
+        const extraTxt = m.extraSetsCount > 0
+          ? ` · ${m.extraSetsCount === 1 ? '+1 доп. подход' : '+' + m.extraSetsCount + ' доп. подх.'}`
+          : ' · план перевыполнен';
+        return `${baseTxt}${extraTxt} ✓`;
+      }
+      if (m.planStatus === 'done') return `${baseTxt} · план выполнен ✓`;
+      if (m.planStatus === 'done_mixed') {
+        const hint = m.ex.kind === 'core' ? '' : ` (подтверди ${fmt(m.bestW)} кг в след. раз)`;
+        return `${baseTxt} · разные веса${hint}`;
+      }
+      if (m.planStatus === 'short') {
+        if (m.weightBelowPlan) return `${baseTxt} · вес ниже плана (${fmt(m.minCheckedW)} < ${fmt(m.w)} кг)`;
+        if (m.completedSets.length < m.sets) return `${baseTxt} · подх. ${m.completedSets.length}/${m.sets} (без прибавки)`;
+        if (m.shortBy > 0) return `${baseTxt} · недобор ${m.shortBy} повт. (без прибавки)`;
+        if (!m.setsBalanced) return `${baseTxt} · неровные повт. (без прибавки)`;
+      }
+      return baseTxt;
     }
 
     function ensureDraft(sObj, t) {
@@ -2044,13 +2146,7 @@
       });
 
       const metrics = evalSetsMetrics(completedSets, p, ex, isFirstTime, t);
-      let compState = 'pending';
-      if (rpe === 'skip') {
-        compState = 'skip';
-      } else if (completedSets.length > 0) {
-        const isRegularFull = metrics.setsBalanced && metrics.weightConsistent && metrics.confirmedSum >= metrics.minPassSum && !metrics.weightBelowPlan;
-        compState = (isRegularFull || metrics.isManualStepUp) ? 'full' : 'partial';
-      }
+      const evalState = classifyPlanExecution(metrics, p, ex, rpe, completedSets);
 
       const isDone = rpe === 'skip' || (completedSets.length > 0 && ['easy', 'ok', 'hard'].includes(rpe));
       const firstInputW = pNum(draftSets.find(pair=>pair[2]!==true)?.[0]);
@@ -2072,7 +2168,7 @@
         rpe,
         completedSets,
         ...metrics,
-        compState,
+        ...evalState,
         isDone,
         displayW,
         liveE1RM
@@ -2164,7 +2260,9 @@
           pendingWeight: m.base.pendingWeight != null ? m.base.pendingWeight : null,
           pendingWeightCount: m.base.pendingWeightCount || 0,
           calibrated: m.base.calibrated,
-          progressed: false
+          progressed: false,
+          planStatus: m.planStatus || (m.compState === 'full' ? 'done' : m.compState === 'skip' ? 'skip' : 'short'),
+          planLabel: m.planLabel || ''
         };
 
         if (status === 'stop') {
@@ -2185,20 +2283,37 @@
         // STAGE 1: BIOLOGICAL CALIBRATION (First Confirmed Session)
         // -----------------------------------------------------------
         if (m.isFirstTime) {
-          if (m.compState !== 'full') {
+          if (m.planStatus === 'done_mixed') {
+            const targetW = m.ex.kind === 'core' ? 0 : m.bestW;
+            const avgReps = Math.round(m.confirmedSum / Math.max(1, m.planSetCount || m.sets));
+            p.w = targetW;
+            p.sets = Math.min(maxSets(m.ex), m.sets);
+            p.reps = Math.min(hi, Math.max(lo, avgReps));
+            p.calibrated = false;
+            p.pendingWeight = targetW;
+            p.pendingWeightCount = 1;
+            return {
+              ...p,
+              badge: `Подтверди ${fmt(targetW)} кг`,
+              note: `План повторений выполнен, но с разными весами — подтверди ${fmt(targetW)} кг во всех подходах на следующей тренировке`
+            };
+          }
+          if (!m.progReady) {
             return {
               ...p,
               calibrated: false,
-              badge: `Недобор (${m.actualSum}/${m.targetSum})`,
-              note: 'Выполни все запланированные подходы и повторения без снижения веса для калибровки'
+              badge: m.shortBy > 0 ? `Недобор ${m.shortBy} повт.` : `Недобор (${m.confirmedSum}/${m.targetSum})`,
+              note: 'Выполни все запланированные подходы и повторения с одним весом для калибровки'
             };
           }
 
           p.calibrated = true;
+          p.pendingWeight = null;
+          p.pendingWeightCount = 0;
           const workW = m.ex.kind === 'core' ? 0 : m.confirmedW;
-          const avgReps = Math.round(m.confirmedSum / Math.max(1,m.workSetCount));
+          const avgReps = Math.round(m.confirmedSum / Math.max(1, m.planSetCount || m.sets));
           p.w = workW;
-          p.sets = Math.min(maxSets(m.ex), Math.max(m.sets, m.workSetCount));
+          p.sets = Math.min(maxSets(m.ex), Math.max(m.sets, m.qualifyingSetCount || m.workSetCount));
           p.reps = Math.min(hi, Math.max(lo, avgReps));
 
           if (m.rpe === 'easy' && m.ex.kind !== 'core' && (workW > 0 || m.ex.assisted)) {
@@ -2254,6 +2369,29 @@
         }
 
         // -----------------------------------------------------------
+        // MIXED-WEIGHT EXECUTION GUARD (Plan reps done, confirm uniform load)
+        // -----------------------------------------------------------
+        if (m.planStatus === 'done_mixed') {
+          p.wins = 0;
+          const targetW = m.ex.kind === 'core' ? 0 : m.bestW;
+          if (m.rpe !== 'hard' && targetW > 0) {
+            p.w = targetW;
+            p.pendingWeight = targetW;
+            p.pendingWeightCount = 1;
+            return {
+              ...p,
+              badge: `Подтверди ${fmt(targetW)} кг`,
+              note: `План повторений выполнен с разными весами — на следующей тренировке подтверди ${fmt(targetW)} кг во всех подходах`
+            };
+          }
+          return {
+            ...p,
+            badge: 'Разные веса · повтор',
+            note: 'План повторений выполнен с разными весами — повтори с единым рабочим весом без прибавки'
+          };
+        }
+
+        // -----------------------------------------------------------
         // PARTIAL EXECUTION GUARD (Never progress incomplete sets)
         // -----------------------------------------------------------
         if (m.compState !== 'full') {
@@ -2288,7 +2426,7 @@
         // -----------------------------------------------------------
         if (m.isManualStepUp) {
           const newW = m.confirmedW;
-          const avgReps = Math.min(hi, Math.max(lo, Math.round(m.confirmedSum / Math.max(1,m.workSetCount))));
+          const avgReps = Math.min(hi, Math.max(lo, Math.round(m.confirmedSum / Math.max(1, m.planSetCount || m.sets))));
           if (m.rpe === 'hard') {
             p.wins = 0;
             if (p.pendingWeight === newW) {
@@ -2534,21 +2672,19 @@
             p.sets = caps[r.slot];
             p.isPeakBonus = false;
           }
+          // Preserve the original historical plan conditions (never retroactively change sets/reps on import)
+          if (Number.isFinite(Number(r.sets)) && Number(r.sets) > 0) p.sets = Math.floor(Number(r.sets));
+          if (Number.isFinite(Number(r.reps)) && Number(r.reps) > 0) p.reps = Math.floor(Number(r.reps));
           const completedSets = (r.actual || [])
             .map(([w, rp]) => [pNum(w), pNum(rp, true)])
             .filter(([w, rp]) => validW(w, ex) && rp > 0);
           const metrics = evalSetsMetrics(completedSets, p, ex, isFirstTime, turn);
-          let compState = 'pending';
-          if (r.rpe === 'skip') compState = 'skip';
-          else if (completedSets.length > 0) {
-            const isRegularFull = metrics.setsBalanced && metrics.weightConsistent && metrics.confirmedSum >= metrics.minPassSum && !metrics.weightBelowPlan;
-            compState = (isRegularFull || metrics.isManualStepUp) ? 'full' : 'partial';
-          }
+          const evalState = classifyPlanExecution(metrics, p, ex, r.rpe || '', completedSets);
 
           return {
             slot: r.slot, exId: r.exId, ex, base: b, ...p,
-            isFirstTime, ...metrics,
-            displayW: r.w ?? completedSets[0]?.[0] ?? p.w, rpe: r.rpe || '', actual: completedSets, completedSets, compState
+            isFirstTime, ...metrics, ...evalState,
+            displayW: r.w ?? completedSets[0]?.[0] ?? p.w, rpe: r.rpe || '', actual: completedSets, completedSets
           };
         });
 
@@ -2569,6 +2705,16 @@
       if (isDraftEmpty(db.draft)) {
         db.draft = {};
       }
+    }
+
+    function migrateHistoryIfNeeded() {
+      const needs = (db.history || []).some(h =>
+        (h.rows || []).some(r => r.next && !r.next.planStatus)
+      );
+      if (!needs) return false;
+      recalculateHistory();
+      saveDB();
+      return true;
     }
 
     /* =========================================================
@@ -2738,11 +2884,16 @@
           const ex = getEx(r.exId);
           const setsStr = (r.actual || []).map(([w, rp]) => `${ex.bare && w === 0 ? 'свой вес' : fmt(w) + ' кг'} × ${rp}`).join(' · ') || 'Нет подходов';
           const rpeMap = { easy: 'Легко (RIR 4+)', ok: 'Норма (RIR 2–3)', hard: 'Тяжело (RIR 0–1)', skip: 'Пропуск' };
+          const pSt = r.next?.planStatus || '';
+          const pCls = pSt === 'done_mixed' ? 'pill-amber' : pSt === 'short' ? 'pill-coral' : 'pill-accent';
+          const bCls = (r.next?.badge || '').includes('Недобор') || (r.next?.badge || '').includes('Откат') ? 'pill-coral'
+            : (r.next?.badge || '').includes('Подтверди') || (r.next?.badge || '').includes('Разные') ? 'pill-amber' : 'pill-accent';
           return `<div class="card" style="padding:13px;">` +
             `<div class="row"><strong>${idx + 1}. ${esc(ex.name)}</strong>` +
-            `${r.next?.badge ? `<span class="pill pill-accent">${esc(r.next.badge)}</span>` : ''}</div>` +
-            `<div class="muted tnum mt-1">${setsStr} · ${rpeMap[r.rpe] || '—'}</div>` +
-            `<div class="muted mt-1" style="font-size:12px;">Итог: ${esc(r.next?.note || '')}</div></div>`;
+            `${r.next?.badge ? `<span class="pill ${bCls}">${esc(r.next.badge)}</span>` : ''}</div>` +
+            `<div class="muted tnum mt-1">План ${r.sets}×${r.reps} · ${setsStr} · ${rpeMap[r.rpe] || '—'}</div>` +
+            `${r.next?.planLabel ? `<div class="mt-1"><span class="pill ${pCls}">${esc(r.next.planLabel)}</span></div>` : ''}` +
+            `<div class="muted mt-1" style="font-size:12px;">Прогрессия: ${esc(r.next?.note || '')}</div></div>`;
         }).join('');
         return;
       }
@@ -2769,27 +2920,19 @@
     function renderExCardHTML(m, idx, live) {
       const isOpen = openSlot === m.slot;
       const wLabel = m.ex.bare && m.displayW === 0 ? 'свой вес' : `${fmt(m.displayW)} кг`;
-      const isPartialDone = m.isDone && m.compState === 'partial';
-      const isFullDone = m.isDone && (m.compState === 'full' || m.compState === 'skip');
-      const sumOk = m.compState === 'full';
-      const sumColor = (m.weightBelowPlan || m.compState === 'partial') ? 'var(--amber)' : sumOk ? 'var(--accent)' : 'var(--text-muted)';
-
-      const sumLineHTML = m.isManualStepUp
-        ? `Повышение базы: <strong>${fmt(m.confirmedW)} кг · ${m.workSetCount}×${Math.round(m.confirmedSum / Math.max(1, m.workSetCount))}</strong> (диапазон ${m.ex.range[0]}–${m.ex.range[1]}) ✓`
-        : `Сумма: <strong>${m.actualSum} / ${m.targetSum}</strong> повт.${sumOk ? ' ✓' : ''}` +
-          (m.compState === 'partial' && m.completedSets.length < m.sets ? ` · подх. ${m.completedSets.length}/${m.sets} (без прибавки)` : '') +
-          (m.compState === 'partial' && m.completedSets.length >= m.sets && !m.weightConsistent ? ` · разные веса (без прибавки)` : '') +
-          (m.compState === 'partial' && m.completedSets.length >= m.sets && !m.setsBalanced && m.actualSum >= m.minPassSum ? ` · неровные повт. (без прибавки)` : '') +
-          (m.compState === 'partial' && m.weightConsistent && m.confirmedW > m.w ? ` · ниже диапазона ${m.ex.range[0]}–${m.ex.range[1]} (база сохранится)` : '') +
-          (m.weightBelowPlan ? ` · вес ниже плана (${fmt(m.minCheckedW)} < ${fmt(m.w)} кг)` : '');
+      const isPartialDone = m.isDone && (m.planStatus === 'short' || m.planStatus === 'done_mixed');
+      const isFullDone = m.isDone && (m.planStatus === 'done' || m.planStatus === 'over' || m.planStatus === 'skip');
+      const sumOk = m.planStatus === 'done' || m.planStatus === 'over';
+      const sumColor = (m.weightBelowPlan || m.planStatus === 'short' || m.planStatus === 'done_mixed') ? 'var(--amber)' : sumOk ? 'var(--accent)' : 'var(--text-muted)';
+      const sumLineHTML = renderLiveSumLine(m);
 
       let pillHTML = '';
-      if (live && isPartialDone) {
-        pillHTML = `<span class="pill pill-amber">Частично ${m.completedSets.length}/${m.sets}</span>`;
+      if (live && m.isDone && m.planLabel && m.planStatus !== 'skip') {
+        pillHTML = `<span class="pill ${m.planTone || 'pill-accent'}">${esc(m.planLabel)}</span>`;
       } else if (m.badge) {
         const cls = (m.badge === 'DELOAD' || m.badge.includes('ЦНС')) ? 'pill-deload'
-          : (m.badge.includes('Откат') || m.badge.includes('симпт')) ? 'pill-coral'
-          : m.badge.includes('Частично') ? 'pill-amber' : 'pill-accent';
+          : (m.badge.includes('Откат') || m.badge.includes('симпт') || m.badge.includes('Недобор')) ? 'pill-coral'
+          : (m.badge.includes('Частично') || m.badge.includes('Подтверди') || m.badge.includes('Разные')) ? 'pill-amber' : 'pill-accent';
         pillHTML = `<span class="pill ${cls}">${esc(m.badge)}</span>`;
       }
 
@@ -2986,16 +3129,9 @@
         const wLabel = m.ex.bare && m.displayW === 0 ? 'свой вес' : `${fmt(m.displayW)} кг`;
         if (planEl) planEl.textContent = `${m.sets} × ${m.reps} · ${wLabel}`;
         if (sumEl) {
-          const sumOk = m.compState === 'full';
-          sumEl.style.color = (m.weightBelowPlan || m.compState === 'partial') ? 'var(--amber)' : sumOk ? 'var(--accent)' : 'var(--text-muted)';
-          sumEl.innerHTML = m.isManualStepUp
-            ? `Повышение базы: <strong>${fmt(m.confirmedW)} кг · ${m.workSetCount}×${Math.round(m.confirmedSum / Math.max(1, m.workSetCount))}</strong> (диапазон ${m.ex.range[0]}–${m.ex.range[1]}) ✓`
-            : `Сумма: <strong>${m.actualSum} / ${m.targetSum}</strong> повт.${sumOk ? ' ✓' : ''}` +
-              (m.compState === 'partial' && m.completedSets.length < m.sets ? ` · подх. ${m.completedSets.length}/${m.sets} (без прибавки)` : '') +
-              (m.compState === 'partial' && m.completedSets.length >= m.sets && !m.weightConsistent ? ` · разные веса (без прибавки)` : '') +
-              (m.compState === 'partial' && m.completedSets.length >= m.sets && !m.setsBalanced && m.actualSum >= m.minPassSum ? ` · неровные повт. (без прибавки)` : '') +
-              (m.compState === 'partial' && m.weightConsistent && m.confirmedW > m.w ? ` · ниже диапазона ${m.ex.range[0]}–${m.ex.range[1]} (база сохранится)` : '') +
-              (m.weightBelowPlan ? ` · вес ниже плана (${fmt(m.minCheckedW)} < ${fmt(m.w)} кг)` : '');
+          const sumOk = m.planStatus === 'done' || m.planStatus === 'over';
+          sumEl.style.color = (m.weightBelowPlan || m.planStatus === 'short' || m.planStatus === 'done_mixed') ? 'var(--amber)' : sumOk ? 'var(--accent)' : 'var(--text-muted)';
+          sumEl.innerHTML = renderLiveSumLine(m);
         }
       }
       const doneCnt = models.filter(x => x.isDone).length;
@@ -3186,7 +3322,7 @@
       confirmModal(title, msg, status === 'skip' ? 'Пропустить' : 'Завершить', () => {
         stopTimer();
         if (status === 'skip') {
-          models.forEach(m => { m.completedSets = []; m.rpe = 'skip'; m.compState = 'skip'; });
+          models.forEach(m => { m.completedSets = []; m.rpe = 'skip'; m.compState = 'skip'; m.planStatus = 'skip'; m.planLabel = 'Пропуск'; m.progReady = false; });
         }
         const readiness = getReadiness();
         const nexts = computeNext(models, t, status, readiness);
@@ -4122,11 +4258,11 @@
         ? `<div class="muted mb-2 tnum" style="font-size:12.5px; color:${cloudReadFailed ? 'var(--coral)' : 'var(--accent)'};">${cloudReadFailed ? '⚠ Ошибка чтения облака' : `✓ Telegram Cloud (слот ${activeCloudSlot.toUpperCase()})`} · рев. #${rev} · синхр. ${syncTs}</div>`
         : `<div class="muted mb-2 tnum" style="font-size:12.5px;">Локальный режим · рев. #${rev}</div>`;
       openModal(`
-        <span class="kicker">KINETIC 10.1.1 · ОБОРУДОВАНИЕ И ДАННЫЕ</span>
+        <span class="kicker">KINETIC 10.1.2 · ОБОРУДОВАНИЕ И ДАННЫЕ</span>
         <h3 class="mb-2">Управление KINETIC</h3>
         ${tgInfo}
         <div style="display:flex; flex-direction:column; gap:8px;">
-          ${supportsTG('6.9') && TG.CloudStorage ? `<button class="btn-ghost btn-block" onclick="closeModal(); tgLoadCloud(()=>{ loadDB(); initStrengthSel(); renderAll(); });">☁ Повторить синхронизацию с Telegram</button>` : ''}
+          ${supportsTG('6.9') && TG.CloudStorage ? `<button class="btn-ghost btn-block" onclick="closeModal(); tgLoadCloud(()=>{ loadDB(); migrateHistoryIfNeeded(); initStrengthSel(); renderAll(); });">☁ Повторить синхронизацию с Telegram</button>` : ''}
           <button class="btn-ghost btn-block" onclick="closeModal(); openRacksModal();">🏋 Веса моего зала (гантели / штанга)</button>
           <button class="btn-ghost btn-block" onclick="closeModal(); openPlateModal(40, 'Штанга', true);">⚖ Калькулятор блинов и разминки</button>
           <button class="btn-accent btn-block" onclick="closeModal(); askLoadDemo();">📊 Загрузить демо-данные (4 недели)</button>
@@ -4215,8 +4351,8 @@
               ...m,
               rpe,
               completedSets,
-              compState: 'full',
               ...evalSetsMetrics(completedSets, m, m.ex, m.isFirstTime, t),
+              ...classifyPlanExecution(evalSetsMetrics(completedSets, m, m.ex, m.isFirstTime, t), m, m.ex, rpe, completedSets),
               isDone: true
             };
           });
@@ -4492,6 +4628,29 @@
         const r1 = db.history[1].rows[0].next;
         const r2 = db.history[2].rows[0].next;
         assert('4. recalculateHistory корректно воспроизводит 1/2 и принятие новой базы', r1.w === 6 && r1.pendingWeight === 7 && r1.pendingWeightCount === 1 && r2.w === 7 && r2.pendingWeight === null);
+
+        // Test 5: V10.1.2 calibration separation (historical plan preservation, mixed weights, extra sets, shortfall)
+        db = makeDefault();
+        db.history = [{
+          date: '10.12.2026', turn: 0, status: 'ok', readiness: 'normal',
+          rows: [
+            { slot: 'A0', exId: 'e0', sets: 2, reps: 8, w: 35, actual: [[35, 8], [35, 8], [35, 8]], rpe: 'ok', next: null },
+            { slot: 'A1', exId: 'e1', sets: 1, reps: 8, w: 5, actual: [[5, 10]], rpe: 'ok', next: null },
+            { slot: 'A2', exId: 'e2', sets: 2, reps: 8, w: 20, actual: [[20, 8], [30, 8]], rpe: 'ok', next: null },
+            { slot: 'A3', exId: 'e3', sets: 1, reps: 10, w: 8, actual: [[8, 10], [8, 8]], rpe: 'ok', next: null },
+            { slot: 'A4', exId: 'e4', sets: 1, reps: 10, w: 8, actual: [[8, 8]], rpe: 'hard', next: null },
+            { slot: 'A5', exId: 'e5', sets: 1, reps: 10, w: 10, actual: [[10, 12], [10, 12], [10, 12]], rpe: 'ok', next: null },
+            { slot: 'A6', exId: 'e6', sets: 1, reps: 10, w: 13, actual: [[13, 12], [13, 12], [13, 12]], rpe: 'ok', next: null },
+            { slot: 'A7', exId: 'e7', sets: 1, reps: 10, w: 0, actual: [[0, 10], [0, 10], [0, 10]], rpe: 'ok', next: null }
+          ]
+        }];
+        recalculateHistory();
+        const t5 = db.history[0].rows;
+        assert('5a. Приседания сохраняют старый план 1×8 и перевыполняются (5 кг)', t5[1].sets === 1 && t5[1].next.planStatus === 'over' && t5[1].next.calibrated === true && t5[1].next.w === 5);
+        assert('5b. Тяга штанги 20×8+30×8: план повторений выполнен (разные веса), к подтверждению 30 кг', t5[2].next.planStatus === 'done_mixed' && t5[2].next.calibrated === false && t5[2].next.w === 30 && t5[2].next.pendingWeight === 30);
+        assert('5c. Махи 8×10+8×8 при плане 1×10: доп. подход не портит план (калибр. 1×11)', t5[3].next.planStatus === 'over' && t5[3].next.calibrated === true && t5[3].next.w === 8 && t5[3].next.sets === 1);
+        assert('5d. Задняя дельта 8×8 при плане 1×10 (тяжело): недобор 2 повт.', t5[4].next.planStatus === 'short' && t5[4].next.calibrated === false);
+        assert('5e. Бицепс 3×12 при плане 1×10 фиксирует максимум подходов (maxSets=2)', t5[5].next.planStatus === 'over' && t5[5].next.calibrated === true && t5[5].next.sets === 2);
       } finally {
         db = JSON.parse(snap);
         viewTurn = snapTurn;
@@ -4505,6 +4664,7 @@
     // Boot Application
     try {
       loadDB();
+      migrateHistoryIfNeeded();
       const bDate = document.getElementById('inpBDate');
       if (bDate) { bDate.value = isoDate(); bDate.max = isoDate(); }
       initStrengthSel();
