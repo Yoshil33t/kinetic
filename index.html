@@ -1319,7 +1319,25 @@
     const LS_KEY = 'kinetic_v1_data';
     const LS_BACKUP_KEY = 'kinetic_v1_prev_backup';
     const LS_SYNC_KEY = 'kinetic_v1_sync_ts';
-    const TG_CHUNK_SIZE = 3800;
+    const TG_CHUNK_SIZE = 3600;
+    const PENDING_IMPORT='kinetic_import_pending';
+    let cloudEpoch=0, cloudBusy=false,cloudAgain=false;
+    function pendingImport(){try{return localStorage.getItem(PENDING_IMPORT)==='1'}catch{return false}}
+    function cloudParts(raw){
+      const parts=[]; let part='',size=0;
+      for(const ch of raw){
+        const c=ch.codePointAt(0),n=c<128?1:c<2048?2:c<65536?3:4;
+        if(size+n>TG_CHUNK_SIZE){parts.push(part);size=0;part=''}
+        part+=ch;size+=n;
+      }
+      if(part)parts.push(part);
+      return parts;
+    }
+    function syncError(stage,err){
+      const detail=String(err?.message||err||'').slice(0,90);
+      setSyncBadge('☁ '+stage+' ✕',false);
+      toast('Telegram · '+stage+(detail?' · '+detail:''));
+    }
     const TG_MAX_CHUNKS = 400; // 2 A/B slots × 400 + 1 meta = 801 <= 1024 TG key limit (~1.5 MB per slot)
     const TG = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
     const IS_TG = !!(TG && (TG.initData || (TG.platform && TG.platform !== 'unknown')));
@@ -1415,6 +1433,8 @@
     // Double-buffered (A/B slot) atomic write with checksum: never corrupts previous cloud snapshot
     function tgSaveCloud(force = false) {
       if (!supportsTG('6.9') || !TG.CloudStorage) return;
+      if(pendingCloudConflict&&!force)return;
+      if(cloudBusy){cloudAgain=true;return}
       if (cloudReadFailed && !force) {
         setSyncBadge('☁ Нет связи', false);
         return;
@@ -1424,8 +1444,10 @@
       tgSyncTimer = setTimeout(() => {
         try {
           const payload = JSON.stringify(db);
-          const count = Math.ceil(payload.length / TG_CHUNK_SIZE);
+          const parts=cloudParts(payload), count=parts.length, snapshot=JSON.parse(payload);
+          if(cloudBusy){cloudAgain=true;return}
           if (count > TG_MAX_CHUNKS) { setSyncBadge('Локально', false); return; }
+          cloudBusy=true;
           const nextSlot = activeCloudSlot === 'a' ? 'b' : 'a';
           const prefix = 'k' + nextSlot + '_';
           const hash = fnv1a(payload);
@@ -1433,9 +1455,9 @@
           let failed = false;
 
           const onChunkDone = (err) => {
-            if (err) failed = true;
+            if (err) failed = err;
             if (--pending > 0) return;
-            if (failed) { setSyncBadge('☁ Ошибка', false); return; }
+            if(failed){cloudBusy=false;syncError('запись',failed);return}
 
             const prevSnap = (lastCloudMeta && lastCloudMeta.slot && lastCloudMeta.slot !== nextSlot)
               ? {
@@ -1452,15 +1474,17 @@
               v: 2,
               slot: nextSlot,
               n: count,
-              rev: db.meta?.revision || 0,
-              ts: db.meta?.updatedAt || Date.now(),
+              rev: snapshot.meta?.revision || 0,
+              ts: snapshot.meta?.updatedAt || Date.now(),
               len: payload.length,
               hash,
               prev: prevSnap
             };
 
             TG.CloudStorage.setItem('k_meta', JSON.stringify(metaObj), (metaErr) => {
-              if (metaErr) { setSyncBadge('☁ Ошибка', false); return; }
+              cloudBusy=false;
+              if(metaErr){syncError('метаданные',metaErr);return}
+              if(snapshot.meta?.revision===db.meta?.revision)try{localStorage.removeItem(PENDING_IMPORT)}catch{}
               // Clean up trailing stale keys ONLY in nextSlot (keep prev slot untouched as intact fallback)
               const prevCount = cloudSlotCounts[nextSlot] || 0;
               if (prevCount > count) {
@@ -1475,14 +1499,15 @@
               lastSyncAt = Date.now();
               try { localStorage.setItem(LS_SYNC_KEY, String(lastSyncAt)); } catch (e) {}
               setSyncBadge('☁ TG ✓', true);
+              if(cloudAgain){cloudAgain=false;tgSaveCloud()}
             });
           };
 
           for (let i = 0; i < count; i++) {
-            TG.CloudStorage.setItem(prefix + i, payload.slice(i * TG_CHUNK_SIZE, (i + 1) * TG_CHUNK_SIZE), onChunkDone);
+            TG.CloudStorage.setItem(prefix + i, parts[i], onChunkDone);
           }
         } catch (e) {
-          setSyncBadge('Локально', false);
+          cloudBusy=false;syncError('запись',e);
         }
       }, 650);
     }
@@ -1491,7 +1516,7 @@
       try {
         const curLocal = localStorage.getItem(LS_KEY);
         if (curLocal) localStorage.setItem(LS_BACKUP_KEY, curLocal);
-        localStorage.setItem(LS_KEY, rawStr);
+        localStorage.setItem(LS_KEY, rawStr);localStorage.removeItem(PENDING_IMPORT);
         onLoaded();
       } catch (e) {}
     }
@@ -1540,7 +1565,9 @@
         return;
       }
       setSyncBadge('☁ TG...', true);
+      const epoch=++cloudEpoch;
       TG.CloudStorage.getItem('k_meta', (err, metaRaw) => {
+        if(epoch!==cloudEpoch)return;
         if (err) {
           cloudReadFailed = true;
           setSyncBadge('☁ Нет связи', false);
@@ -1549,7 +1576,7 @@
         }
         cloudReadFailed = false;
         if (!metaRaw) {
-          if ((db.history || []).length > 0 || Object.keys(db.body || {}).length > 0) {
+          if (pendingImport() || (db.history || []).length > 0 || Object.keys(db.body || {}).length > 0) {
             tgSaveCloud(true);
           } else {
             setSyncBadge('☁ TG ✓', true);
@@ -1577,6 +1604,7 @@
         const readSlot = (slotInfo, fallback) => {
           const keys = Array.from({ length: slotInfo.n }, (_, i) => slotInfo.prefix + i);
           TG.CloudStorage.getItems(keys, (itemsErr, items) => {
+            if(epoch!==cloudEpoch)return;
             if (itemsErr || !items) {
               if (fallback) { readSlot(fallback, null); return; }
               cloudReadFailed = true;
@@ -1609,6 +1637,7 @@
             const localHash = canonicalDataHash(db);
             const cloudHash = canonicalDataHash(cloudDb);
             if (localHash === cloudHash) {
+              try {localStorage.removeItem(PENDING_IMPORT)} catch{}
               setSyncBadge('☁ TG ✓', true);
               if (onLoaded) onLoaded();
               return;
@@ -1620,7 +1649,7 @@
             const cloudTs = cloudDb.meta?.updatedAt || slotInfo.ts || 0;
             const isLocalVirgin = localRev === 0 && (db.history || []).length === 0 && isDraftEmpty(db.draft) && Object.keys(db.body || {}).length === 0;
 
-            if (isLocalVirgin || cloudRev > localRev) {
+            if (isLocalVirgin || (cloudRev > localRev && !pendingImport())) {
               applyCloudData(rawStr, () => {
                 setSyncBadge('☁ TG ✓', true);
                 if (onLoaded) onLoaded();
@@ -1662,10 +1691,10 @@
       if (bumpRev) tgSaveCloud();
     }
 
-    function loadDB() {
+    function loadDB(input) {
       const def = makeDefault();
       try {
-        const raw = localStorage.getItem(LS_KEY);
+        const raw = input ?? localStorage.getItem(LS_KEY);
         if (raw) {
           const p = JSON.parse(raw);
           if (p && typeof p === 'object') {
@@ -4093,11 +4122,11 @@
         ? `<div class="muted mb-2 tnum" style="font-size:12.5px; color:${cloudReadFailed ? 'var(--coral)' : 'var(--accent)'};">${cloudReadFailed ? '⚠ Ошибка чтения облака' : `✓ Telegram Cloud (слот ${activeCloudSlot.toUpperCase()})`} · рев. #${rev} · синхр. ${syncTs}</div>`
         : `<div class="muted mb-2 tnum" style="font-size:12.5px;">Локальный режим · рев. #${rev}</div>`;
       openModal(`
-        <span class="kicker">МЕНЮ, ОБОРУДОВАНИЕ И БЕЗОПАСНОСТЬ</span>
+        <span class="kicker">KINETIC 10.1.1 · ОБОРУДОВАНИЕ И ДАННЫЕ</span>
         <h3 class="mb-2">Управление KINETIC</h3>
         ${tgInfo}
         <div style="display:flex; flex-direction:column; gap:8px;">
-          ${supportsTG('6.9') && TG.CloudStorage ? `<button class="btn-ghost btn-block" onclick="closeModal(); tgLoadCloud(()=>{ loadDB(); initStrengthSel(); renderAll(); toast('Синхронизация завершена'); });">☁ Повторить синхронизацию с Telegram</button>` : ''}
+          ${supportsTG('6.9') && TG.CloudStorage ? `<button class="btn-ghost btn-block" onclick="closeModal(); tgLoadCloud(()=>{ loadDB(); initStrengthSel(); renderAll(); });">☁ Повторить синхронизацию с Telegram</button>` : ''}
           <button class="btn-ghost btn-block" onclick="closeModal(); openRacksModal();">🏋 Веса моего зала (гантели / штанга)</button>
           <button class="btn-ghost btn-block" onclick="closeModal(); openPlateModal(40, 'Штанга', true);">⚖ Калькулятор блинов и разминки</button>
           <button class="btn-accent btn-block" onclick="closeModal(); askLoadDemo();">📊 Загрузить демо-данные (4 недели)</button>
@@ -4227,27 +4256,56 @@
       toast('Бэкап сохранён');
     }
 
+    function restoreBackup(p){
+      const oldDB=db,oldView=viewTurn,oldSlot=openSlot;
+      let previous=null,changing=false;
+      const cloud=supportsTG('6.9')&&TG.CloudStorage;
+      try{
+        previous=localStorage.getItem(LS_KEY);
+        const rev=Math.max(...[db.meta?.revision,lastCloudMeta?.rev,p.meta?.revision].map(v=>Number.isSafeInteger(v)&&v>=0?v:0));
+        if(previous)localStorage.setItem('kinetic_before_import',previous);
+        loadDB(JSON.stringify(p));
+        if(db.history.length!==p.history.length)throw Error('Не удалось прочитать историю');
+        if(!p.racks)db.racks=oldDB.racks;
+        db.meta={revision:rev+1,updatedAt:Date.now()};
+        db.timer.active=null;
+        recalculateHistory();
+        if(db.history.some((h,i)=>h.rows.length!==p.history[i].rows.length||h.rows.some((r,j)=>r.actual.length!==(p.history[i].rows[j].actual||[]).length))) throw Error('Несовместимый формат подходов');
+        viewTurn=curTurn();openSlot=null;
+        initStrengthSel();renderAll();
+        const raw=JSON.stringify(db);
+        localStorage.setItem(LS_KEY,raw);changing=true;
+        if(localStorage.getItem(LS_KEY)!==raw)throw Error('Ошибка проверки сохранения');
+        if(cloud)localStorage.setItem(PENDING_IMPORT,'1');
+      }catch(err){
+        if(changing){try{if(previous===null)localStorage.removeItem(LS_KEY);else localStorage.setItem(LS_KEY,previous)}catch{}}
+        db=oldDB;viewTurn=oldView;openSlot=oldSlot;
+        initStrengthSel();renderAll();toast('Импорт отменён · '+err.message);return;
+      }
+      ++cloudEpoch;clearTimeout(tgSyncTimer);pendingCloudConflict=null;
+      toast('На устройстве сохранено тренировок: '+db.history.length);
+      if(cloud){
+        if(cloudReadFailed||!lastCloudMeta||cloudBusy){
+          if(cloudBusy){cloudAgain=true;return}
+          tgLoadCloud(()=>{});
+        }else tgSaveCloud();
+      }
+    }
+
     function importJSON(e) {
       const f = e.target.files?.[0];
       if (!f) return;
       const reader = new FileReader();
       reader.onload = () => {
         try {
-          const p = JSON.parse(reader.result);
-          if (!Array.isArray(p.history)) throw new Error('bad');
-          confirmModal('Загрузить бэкап?', `Заменить текущие данные? Тренировок в файле: ${p.history.length}.`, 'Загрузить', () => {
-            localStorage.setItem(LS_KEY, JSON.stringify(p));
-            loadDB();
-            recalculateHistory();
-            saveDB();
-            initStrengthSel();
-            renderAll();
-            toast('Восстановлено и пересчитано!');
-          }, true);
+          const p=JSON.parse(String(reader.result).replace(/^\uFEFF/,''));
+          if(!Array.isArray(p?.history)||p.history.some(h=>!Array.isArray(h?.rows)||h.rows.some(row=>!row?.exId||!Array.isArray(row.actual||[]))))throw Error('bad');
+          confirmModal('Импортировать историю?', `На устройстве тренировок: ${db.history.length}. В файле: ${p.history.length}. Импорт заменит данные, включая историю в Telegram при синхронизации. Перед импортом экспортируй текущую копию.`, 'Загрузить',()=>restoreBackup(p),true);
         } catch (err) {
           toast('Ошибка чтения JSON-файла');
         }
       };
+      reader.onerror=()=>toast('Не удалось открыть файл. Сохрани его на устройство.');
       reader.readAsText(f);
       e.target.value = '';
     }
