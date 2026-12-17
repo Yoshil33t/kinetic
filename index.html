@@ -770,6 +770,35 @@
       margin-bottom: 6px;
       font-size: 13px;
     }
+
+    .pill-amber { background: rgba(255, 184, 77, 0.16); color: var(--amber); }
+    .ex-card.is-partial { border-color: rgba(255, 184, 77, 0.45); }
+    .ex-card.is-partial .ex-idx { background: rgba(255, 184, 77, 0.22); color: var(--amber); }
+
+    .med-banner {
+      background: var(--coral-soft);
+      border: 1.5px solid var(--coral);
+      border-radius: var(--radius);
+      padding: 15px;
+      margin-bottom: 12px;
+    }
+
+    .ex-prev-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+      margin-top: 8px;
+      font-size: 12px;
+    }
+    .ex-prev-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 3px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .ex-prev-row:last-child { border-bottom: none; }
   </style>
 </head>
 <body>
@@ -836,6 +865,9 @@
         </button>
       </div>
 
+      <!-- Medical Safety Pause Banner -->
+      <div id="medPauseBanner"></div>
+
       <!-- Biological Calibration Stage Hero -->
       <div id="calibrationHero"></div>
 
@@ -848,7 +880,11 @@
         <div id="forecastSummary" class="muted mb-2" style="font-size:13px;">Заполни упражнения — здесь появится прогноз прогрессии на следующую неделю.</div>
         <div class="coral-txt mb-2" id="finishErr"></div>
         <button class="btn-accent btn-block mb-2" onclick="finishSession('ok')">✓ Завершить тренировку</button>
-        <button class="btn-ghost btn-block btn-sm" onclick="finishSession('skip')">Пропустить занятие</button>
+        <div class="row-gap">
+          <button class="btn-ghost btn-sm" onclick="finishSession('skip')">Пропустить</button>
+          <button class="btn-coral btn-sm" onclick="stopForSymptoms()">⚠ Плохое самочувствие</button>
+        </div>
+        <div class="muted mt-2" style="font-size:11.5px; line-height:1.4;">При тошноте, головокружении, боли в груди или предобморочном состоянии немедленно останови занятие. Автоматическая прибавка нагрузки будет заблокирована.</div>
       </div>
     </section>
 
@@ -896,6 +932,7 @@
           <div id="strengthChartArea" class="mt-2"></div>
           <div class="tip-box tnum" id="strengthTip"></div>
         </div>
+        <div class="card" id="plateauCard"></div>
       </div>
 
       <!-- Subtab: Volume -->
@@ -1028,36 +1065,43 @@
        1. DATA: EXERCISES (MUSCLE&STRENGTH), SLOTS & NUTRITION
        ========================================================= */
     const MUSCLES = ['Грудь', 'Спина', 'Ноги', 'Плечи', 'Руки', 'Пресс'];
+    const SUB_MUSCLES = ['Грудь', 'Спина', 'Квадрицепсы', 'Задняя бедра', 'Средние дельты', 'Задние дельты', 'Бицепс', 'Трицепс', 'Пресс'];
+
+    const DEFAULT_RACKS = {
+      dumbbell: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12.5, 13, 14, 15, 16, 17.5, 18, 20, 22.5, 25, 27.5, 30, 32.5, 35, 40],
+      barbellStep: 2.5,
+      machineStep: 2.5
+    };
 
     const EXERCISES = [
-      { id: 'e0', name: 'Жим штанги лёжа', muscle: 'Грудь', kind: 'base', initW: 40, step: 2.5, range: [8, 10], bare: false, tips: ['Сведи лопатки и упри стопы в пол.', 'Опускай гриф к середине груди без отбива.'], mistake: 'Разведение локтей под 90° и отрыв таза от скамьи.', url: 'https://www.muscleandstrength.com/exercises/barbell-bench-press.html' },
-      { id: 'e1', name: 'Приседания', muscle: 'Ноги', kind: 'legs', initW: 0, step: 2.5, range: [8, 12], bare: true, tips: ['Колени движутся строго по линии носков.', 'Держи спину нейтральной, пятки прижаты к полу.'], mistake: 'Завал коленей внутрь и отрыв пяток.', url: 'https://www.muscleandstrength.com/exercises/squat.html' },
-      { id: 'e2', name: 'Тяга штанги в наклоне', muscle: 'Спина', kind: 'base', initW: 30, step: 2.5, range: [8, 10], bare: false, tips: ['Наклон корпуса от таза, спина прямая.', 'Тяни гриф к поясу, сводя лопатки в верхней точке.'], mistake: 'Округление поясницы и раскачка корпусом.', url: 'https://www.muscleandstrength.com/exercises/bent-over-barbell-row.html' },
-      { id: 'e3', name: 'Махи гантелями в стороны', muscle: 'Плечи', kind: 'iso', initW: 6, step: 1, range: [10, 15], bare: false, tips: ['Локти чуть согнуты, руки немного впереди корпуса.', 'Поднимай гантели до уровня плеч без рывка.'], mistake: 'Подъём плеч к ушам (включение трапеций) и читинг.', url: 'https://www.muscleandstrength.com/exercises/dumbbell-lateral-raise.html' },
-      { id: 'e4', name: 'Разведения гантелей в наклоне', muscle: 'Плечи', kind: 'iso', initW: 6, step: 1, range: [10, 15], bare: false, tips: ['Корпус в наклоне, шея продолжает линию спины.', 'Разводи руки по дуге, акцентируя заднюю дельту.'], mistake: 'Сильное сгибание локтей (превращается в тягу).', url: 'https://www.muscleandstrength.com/exercises/bent-over-dumbbell-reverse-fly.html' },
-      { id: 'e5', name: 'Подъём штанги на бицепс стоя', muscle: 'Руки', kind: 'iso', initW: 15, step: 1, range: [10, 15], bare: false, tips: ['Локти зафиксированы у боков, запястья прямые.', 'Поднимай плавно без толчка тазом.'], mistake: 'Раскачка спиной и вынос локтей далеко вперёд.', url: 'https://www.muscleandstrength.com/exercises/standing-barbell-curl.html' },
-      { id: 'e6', name: 'Французский жим с гантелью', muscle: 'Руки', kind: 'iso', initW: 12, step: 1, range: [10, 15], bare: false, tips: ['Одна гантель в двух руках над головой, корпус стабилен.', 'Опускай предплечья за голову, не разводя локти.'], mistake: 'Прогиб в пояснице и движение плечевых костей.', url: 'https://www.muscleandstrength.com/exercises/two-arm-standing-dumbbell-extension.html' },
-      { id: 'e7', name: 'Скручивания лёжа', muscle: 'Пресс', kind: 'core', initW: 0, step: 1, range: [10, 16], bare: true, tips: ['Колени согнуты, поясница прижата к полу.', 'Скручивай грудную клетку к тазу на выдохе.'], mistake: 'Рывок руками за голову и напряжение шеи.', url: 'https://www.muscleandstrength.com/exercises/ab-crunch.html' },
-      { id: 'e8', name: 'Наклонный жим штанги 30°', muscle: 'Грудь', kind: 'base', initW: 35, step: 2.5, range: [8, 10], bare: false, tips: ['Скамья под углом 30°, лопатки прижаты.', 'Опускай гриф к верхней части груди.'], mistake: 'Слишком большой угол скамьи (уходит в переднюю дельту).', url: 'https://www.muscleandstrength.com/exercises/incline-bench-press.html' },
-      { id: 'e9', name: 'Румынская тяга со штангой', muscle: 'Ноги', kind: 'legs', initW: 30, step: 2.5, range: [8, 12], bare: false, tips: ['Колени слегка согнуты, гриф скользит вдоль бёдер.', 'Отводи таз назад до растяжения бицепса бедра.'], mistake: 'Округление спины и попытка коснуться пола любой ценой.', url: 'https://www.muscleandstrength.com/exercises/romanian-deadlift' },
-      { id: 'e10', name: 'Горизонтальная тяга в тренажёре', muscle: 'Спина', kind: 'base', initW: 30, step: 2.5, range: [8, 10], bare: false, tips: ['Отрегулируй упор грудью, спина прямая.', 'Веди локти назад к поясу, сводя лопатки.'], mistake: 'Отрыв груди от подушки и округление плеч.', url: 'https://www.muscleandstrength.com/exercises/machine-row.html' },
-      { id: 'e11', name: 'Пуловер с гантелью', muscle: 'Спина', kind: 'iso', initW: 14, step: 1, range: [10, 15], bare: false, tips: ['Лопатки на скамье, локти чуть согнуты.', 'Веди гантель по дуге за голову в комфортной амплитуде.'], mistake: 'Чрезмерный прогиб в пояснице и сгибание рук.', url: 'https://www.muscleandstrength.com/exercises/dumbbell-pullover.html' },
-      { id: 'e12', name: 'Боковые скручивания', muscle: 'Пресс', kind: 'core', initW: 0, step: 1, range: [10, 16], bare: true, tips: ['Колени отведены в сторону, шея расслаблена.', 'Приближай рёбра к тазу коротким движением.'], mistake: 'Скручивание за счёт инерции шеи.', url: 'https://www.muscleandstrength.com/exercises/side-crunch.html' },
-      { id: 'e13', name: 'Жим от груди в тренажёре', muscle: 'Грудь', kind: 'base', initW: 35, step: 2.5, range: [8, 10], bare: false, tips: ['Рукояти на уровне середины груди, плечи у спинки.', 'Выжимай плавно без полного выключения локтей.'], mistake: 'Выведение плеч вперёд в верхней точке.', url: 'https://www.muscleandstrength.com/exercises/hammer-strength-bench-press.html' },
-      { id: 'e14', name: 'Разгибание ног сидя', muscle: 'Ноги', kind: 'legs', initW: 25, step: 2.5, range: [10, 15], bare: false, tips: ['Ось колена совпадает с осью тренажёра.', 'Разгибай плавно с паузой вверху.'], mistake: 'Подбрасывание валика рывком и отрыв таза.', url: 'https://www.muscleandstrength.com/exercises/leg-extension.html' },
-      { id: 'e15', name: 'Сгибание ног сидя', muscle: 'Ноги', kind: 'legs', initW: 25, step: 2.5, range: [10, 15], bare: false, tips: ['Зафиксируй бёдра подушкой, таз прижат к спинке.', 'Плавно подтягивай валик под сиденье.'], mistake: 'Резкое бросание веса обратно.', url: 'https://www.muscleandstrength.com/exercises/seated-leg-curl' },
-      { id: 'e16', name: 'Обратная бабочка', muscle: 'Плечи', kind: 'iso', initW: 20, step: 2.5, range: [10, 15], bare: false, tips: ['Сядь лицом к спинке, рукояти на высоте плеч.', 'Разводи руки по дуге, не сгибая локти.'], mistake: 'Сведение лопаток вместо работы задней дельты.', url: 'https://www.muscleandstrength.com/exercises/machine-reverse-fly' },
-      { id: 'e17', name: 'Разгибание рук с канатом', muscle: 'Руки', kind: 'iso', initW: 15, step: 2.5, range: [10, 15], bare: false, tips: ['Локти прижаты к корпусу на всём движении.', 'Внизу слегка разводи концы каната.'], mistake: 'Раскачка корпусом и уход локтей назад.', url: 'https://www.muscleandstrength.com/exercises/rope-tricep-extension.html' },
-      { id: 'e18', name: 'Жим гантелей лёжа', muscle: 'Грудь', kind: 'base', initW: 14, step: 1, range: [8, 12], bare: false, tips: ['Локти под углом ~45° к корпусу.', 'Опускай гантели глубоко с контролем.'], mistake: 'Столкновение гантелей вверху и прогиб кистей.', url: 'https://www.muscleandstrength.com/exercises/dumbbell-bench-press.html' },
-      { id: 'e19', name: 'Тяга верхнего блока к груди', muscle: 'Спина', kind: 'base', initW: 35, step: 2.5, range: [8, 12], bare: false, tips: ['Слегка отклони корпус назад, грудь вверх.', 'Тяни локти вниз к поясу.'], mistake: 'Тяга руками с округлёнными плечами.', url: 'https://www.muscleandstrength.com/exercises/lat-pull-down.html' },
-      { id: 'e20', name: 'Жим ногами в тренажёре', muscle: 'Ноги', kind: 'legs', initW: 60, step: 5, range: [8, 12], bare: false, tips: ['Поясница и таз плотно прижаты к спинке.', 'Не выпрямляй колени до щелчка вверху.'], mistake: 'Подкручивание таза в нижней точке.', url: 'https://www.muscleandstrength.com/exercises/45-degree-leg-press.html' },
-      { id: 'e21', name: 'Выпады с гантелями', muscle: 'Ноги', kind: 'legs', initW: 10, step: 1, range: [10, 12], bare: false, tips: ['Шаг достаточной длины, корпус ровный.', 'Отталкивайся всей стопой передней ноги.'], mistake: 'Завал колена внутрь и удар задним коленом о пол.', url: 'https://www.muscleandstrength.com/exercises/dumbbell-lunge.html' },
-      { id: 'e22', name: 'Армейский жим штанги стоя', muscle: 'Плечи', kind: 'base', initW: 25, step: 2.5, range: [8, 10], bare: false, tips: ['Напряги пресс и ягодицы для стабильности.', 'Выжимай гриф строго вертикально над головой.'], mistake: 'Сильный прогиб в пояснице.', url: 'https://www.muscleandstrength.com/exercises/military-press.html' },
-      { id: 'e23', name: 'Тяга к лицу на блоке (Face Pull)', muscle: 'Плечи', kind: 'iso', initW: 15, step: 2.5, range: [12, 15], bare: false, tips: ['Тяни канат к уровню лба, локти высоко.', 'В конце разворачивай кисти наружу.'], mistake: 'Слишком большой вес и отклонение корпуса.', url: 'https://www.muscleandstrength.com/exercises/face-pull.html' },
-      { id: 'e24', name: 'Молотки с гантелями', muscle: 'Руки', kind: 'iso', initW: 10, step: 1, range: [10, 15], bare: false, tips: ['Нейтральный хват (ладони смотрят друг на друга).', 'Локти неподвижны у боков.'], mistake: 'Раскачка корпусом.', url: 'https://www.muscleandstrength.com/exercises/standing-hammer-curl.html' },
-      { id: 'e25', name: 'Подтягивания в гравитроне', muscle: 'Спина', kind: 'base', initW: 20, step: 2.5, range: [8, 12], bare: false, tips: ['Начинай движение с опускания лопаток.', 'Тянись верхней частью груди к перекладине.'], mistake: 'Неполная амплитуда и рывки ногами.', url: 'https://www.muscleandstrength.com/exercises/pull-up.html' },
-      { id: 'e26', name: 'Сведения рук в бабочке', muscle: 'Грудь', kind: 'iso', initW: 25, step: 2.5, range: [10, 15], bare: false, tips: ['Локти чуть согнуты, грудь раскрыта.', 'Своди руки плавно с секундной паузой.'], mistake: 'Выведение плеч вперёд.', url: 'https://www.muscleandstrength.com/exercises/pec-dec.html' },
-      { id: 'e27', name: 'Планка на предплечьях', muscle: 'Пресс', kind: 'core', initW: 0, step: 1, range: [30, 60], bare: true, tips: ['Тело образует прямую линию от макушки до пяток.', 'Подкрути таз и напряги пресс.'], mistake: 'Провисание поясницы или задранный таз.', url: 'https://www.muscleandstrength.com/exercises/hover.html' }
+      { id: 'e0', name: 'Жим штанги лёжа', muscle: 'Грудь', sub: 'Грудь', equip: 'barbell', kind: 'base', initW: 40, step: 2.5, range: [8, 10], bare: false, tips: ['Сведи лопатки и упри стопы в пол.', 'Опускай гриф к середине груди без отбива.'], mistake: 'Разведение локтей под 90° и отрыв таза от скамьи.', url: 'https://www.muscleandstrength.com/exercises/barbell-bench-press.html' },
+      { id: 'e1', name: 'Приседания', muscle: 'Ноги', sub: 'Квадрицепсы', equip: 'barbell', kind: 'legs', initW: 0, step: 2.5, range: [8, 12], bare: true, tips: ['Колени движутся строго по линии носков.', 'Держи спину нейтральной, пятки прижаты к полу.'], mistake: 'Завал коленей внутрь и отрыв пяток.', url: 'https://www.muscleandstrength.com/exercises/squat.html' },
+      { id: 'e2', name: 'Тяга штанги в наклоне', muscle: 'Спина', sub: 'Спина', equip: 'barbell', kind: 'base', initW: 30, step: 2.5, range: [8, 10], bare: false, tips: ['Наклон корпуса от таза, спина прямая.', 'Тяни гриф к поясу, сводя лопатки в верхней точке.'], mistake: 'Округление поясницы и раскачка корпусом.', url: 'https://www.muscleandstrength.com/exercises/bent-over-barbell-row.html' },
+      { id: 'e3', name: 'Махи гантелями в стороны', muscle: 'Плечи', sub: 'Средние дельты', equip: 'dumbbell', kind: 'iso', initW: 6, step: 1, range: [10, 15], bare: false, tips: ['Локти чуть согнуты, руки немного впереди корпуса.', 'Поднимай гантели до уровня плеч без рывка.'], mistake: 'Подъём плеч к ушам (включение трапеций) и читинг.', url: 'https://www.muscleandstrength.com/exercises/dumbbell-lateral-raise.html' },
+      { id: 'e4', name: 'Разведения гантелей в наклоне', muscle: 'Плечи', sub: 'Задние дельты', equip: 'dumbbell', kind: 'iso', initW: 6, step: 1, range: [10, 15], bare: false, tips: ['Корпус в наклоне, шея продолжает линию спины.', 'Разводи руки по дуге, акцентируя заднюю дельту.'], mistake: 'Сильное сгибание локтей (превращается в тягу).', url: 'https://www.muscleandstrength.com/exercises/bent-over-dumbbell-reverse-fly.html' },
+      { id: 'e5', name: 'Подъём штанги на бицепс стоя', muscle: 'Руки', sub: 'Бицепс', equip: 'barbell', kind: 'iso', initW: 15, step: 2.5, range: [10, 15], bare: false, tips: ['Локти зафиксированы у боков, запястья прямые.', 'Поднимай плавно без толчка тазом.'], mistake: 'Раскачка спиной и вынос локтей далеко вперёд.', url: 'https://www.muscleandstrength.com/exercises/standing-barbell-curl.html' },
+      { id: 'e6', name: 'Французский жим с гантелью', muscle: 'Руки', sub: 'Трицепс', equip: 'dumbbell', kind: 'iso', initW: 12, step: 1, range: [10, 15], bare: false, tips: ['Одна гантель в двух руках над головой, корпус стабилен.', 'Опускай предплечья за голову, не разводя локти.'], mistake: 'Прогиб в пояснице и движение плечевых костей.', url: 'https://www.muscleandstrength.com/exercises/two-arm-standing-dumbbell-extension.html' },
+      { id: 'e7', name: 'Скручивания лёжа', muscle: 'Пресс', sub: 'Пресс', equip: 'body', kind: 'core', initW: 0, step: 1, range: [10, 16], bare: true, tips: ['Колени согнуты, поясница прижата к полу.', 'Скручивай грудную клетку к тазу на выдохе.'], mistake: 'Рывок руками за голову и напряжение шеи.', url: 'https://www.muscleandstrength.com/exercises/ab-crunch.html' },
+      { id: 'e8', name: 'Наклонный жим штанги 30°', muscle: 'Грудь', sub: 'Грудь', equip: 'barbell', kind: 'base', initW: 35, step: 2.5, range: [8, 10], bare: false, tips: ['Скамья под углом 30°, лопатки прижаты.', 'Опускай гриф к верхней части груди.'], mistake: 'Слишком большой угол скамьи (уходит в переднюю дельту).', url: 'https://www.muscleandstrength.com/exercises/incline-bench-press.html' },
+      { id: 'e9', name: 'Румынская тяга со штангой', muscle: 'Ноги', sub: 'Задняя бедра', equip: 'barbell', kind: 'legs', initW: 30, step: 2.5, range: [8, 12], bare: false, tips: ['Колени слегка согнуты, гриф скользит вдоль бёдер.', 'Отводи таз назад до растяжения бицепса бедра.'], mistake: 'Округление спины и попытка коснуться пола любой ценой.', url: 'https://www.muscleandstrength.com/exercises/romanian-deadlift' },
+      { id: 'e10', name: 'Горизонтальная тяга в тренажёре', muscle: 'Спина', sub: 'Спина', equip: 'machine', kind: 'base', initW: 30, step: 2.5, range: [8, 10], bare: false, tips: ['Отрегулируй упор грудью, спина прямая.', 'Веди локти назад к поясу, сводя лопатки.'], mistake: 'Отрыв груди от подушки и округление плеч.', url: 'https://www.muscleandstrength.com/exercises/machine-row.html' },
+      { id: 'e11', name: 'Пуловер с гантелью', muscle: 'Спина', sub: 'Спина', equip: 'dumbbell', kind: 'iso', initW: 14, step: 1, range: [10, 15], bare: false, tips: ['Лопатки на скамье, локти чуть согнуты.', 'Веди гантель по дуге за голову в комфортной амплитуде.'], mistake: 'Чрезмерный прогиб в пояснице и сгибание рук.', url: 'https://www.muscleandstrength.com/exercises/dumbbell-pullover.html' },
+      { id: 'e12', name: 'Боковые скручивания', muscle: 'Пресс', sub: 'Пресс', equip: 'body', kind: 'core', initW: 0, step: 1, range: [10, 16], bare: true, tips: ['Колени отведены в сторону, шея расслаблена.', 'Приближай рёбра к тазу коротким движением.'], mistake: 'Скручивание за счёт инерции шеи.', url: 'https://www.muscleandstrength.com/exercises/side-crunch.html' },
+      { id: 'e13', name: 'Жим от груди в тренажёре', muscle: 'Грудь', sub: 'Грудь', equip: 'machine', kind: 'base', initW: 35, step: 2.5, range: [8, 10], bare: false, tips: ['Рукояти на уровне середины груди, плечи у спинки.', 'Выжимай плавно без полного выключения локтей.'], mistake: 'Выведение плеч вперёд в верхней точке.', url: 'https://www.muscleandstrength.com/exercises/hammer-strength-bench-press.html' },
+      { id: 'e14', name: 'Разгибание ног сидя', muscle: 'Ноги', sub: 'Квадрицепсы', equip: 'machine', kind: 'legs', initW: 25, step: 2.5, range: [10, 15], bare: false, tips: ['Ось колена совпадает с осью тренажёра.', 'Разгибай плавно с паузой вверху.'], mistake: 'Подбрасывание валика рывком и отрыв таза.', url: 'https://www.muscleandstrength.com/exercises/leg-extension.html' },
+      { id: 'e15', name: 'Сгибание ног сидя', muscle: 'Ноги', sub: 'Задняя бедра', equip: 'machine', kind: 'legs', initW: 25, step: 2.5, range: [10, 15], bare: false, tips: ['Зафиксируй бёдра подушкой, таз прижат к спинке.', 'Плавно подтягивай валик под сиденье.'], mistake: 'Резкое бросание веса обратно.', url: 'https://www.muscleandstrength.com/exercises/seated-leg-curl' },
+      { id: 'e16', name: 'Обратная бабочка', muscle: 'Плечи', sub: 'Задние дельты', equip: 'machine', kind: 'iso', initW: 20, step: 2.5, range: [10, 15], bare: false, tips: ['Сядь лицом к спинке, рукояти на высоте плеч.', 'Разводи руки по дуге, не сгибая локти.'], mistake: 'Сведение лопаток вместо работы задней дельты.', url: 'https://www.muscleandstrength.com/exercises/machine-reverse-fly' },
+      { id: 'e17', name: 'Разгибание рук с канатом', muscle: 'Руки', sub: 'Трицепс', equip: 'machine', kind: 'iso', initW: 15, step: 2.5, range: [10, 15], bare: false, tips: ['Локти прижаты к корпусу на всём движении.', 'Внизу слегка разводи концы каната.'], mistake: 'Раскачка корпусом и уход локтей назад.', url: 'https://www.muscleandstrength.com/exercises/rope-tricep-extension.html' },
+      { id: 'e18', name: 'Жим гантелей лёжа', muscle: 'Грудь', sub: 'Грудь', equip: 'dumbbell', kind: 'base', initW: 14, step: 1, range: [8, 12], bare: false, tips: ['Локти под углом ~45° к корпусу.', 'Опускай гантели глубоко с контролем.'], mistake: 'Столкновение гантелей вверху и прогиб кистей.', url: 'https://www.muscleandstrength.com/exercises/dumbbell-bench-press.html' },
+      { id: 'e19', name: 'Тяга верхнего блока к груди', muscle: 'Спина', sub: 'Спина', equip: 'machine', kind: 'base', initW: 35, step: 2.5, range: [8, 12], bare: false, tips: ['Слегка отклони корпус назад, грудь вверх.', 'Тяни локти вниз к поясу.'], mistake: 'Тяга руками с округлёнными плечами.', url: 'https://www.muscleandstrength.com/exercises/lat-pull-down.html' },
+      { id: 'e20', name: 'Жим ногами в тренажёре', muscle: 'Ноги', sub: 'Квадрицепсы', equip: 'machine', kind: 'legs', initW: 60, step: 5, range: [8, 12], bare: false, tips: ['Поясница и таз плотно прижаты к спинке.', 'Не выпрямляй колени до щелчка вверху.'], mistake: 'Подкручивание таза в нижней точке.', url: 'https://www.muscleandstrength.com/exercises/45-degree-leg-press.html' },
+      { id: 'e21', name: 'Выпады с гантелями', muscle: 'Ноги', sub: 'Квадрицепсы', equip: 'dumbbell', kind: 'legs', initW: 10, step: 1, range: [10, 12], bare: false, tips: ['Шаг достаточной длины, корпус ровный.', 'Отталкивайся всей стопой передней ноги.'], mistake: 'Завал колена внутрь и удар задним коленом о пол.', url: 'https://www.muscleandstrength.com/exercises/dumbbell-lunge.html' },
+      { id: 'e22', name: 'Армейский жим штанги стоя', muscle: 'Плечи', sub: 'Средние дельты', equip: 'barbell', kind: 'base', initW: 25, step: 2.5, range: [8, 10], bare: false, tips: ['Напряги пресс и ягодицы для стабильности.', 'Выжимай гриф строго вертикально над головой.'], mistake: 'Сильный прогиб в пояснице.', url: 'https://www.muscleandstrength.com/exercises/military-press.html' },
+      { id: 'e23', name: 'Тяга к лицу на блоке (Face Pull)', muscle: 'Плечи', sub: 'Задние дельты', equip: 'machine', kind: 'iso', initW: 15, step: 2.5, range: [12, 15], bare: false, tips: ['Тяни канат к уровню лба, локти высоко.', 'В конце разворачивай кисти наружу.'], mistake: 'Слишком большой вес и отклонение корпуса.', url: 'https://www.muscleandstrength.com/exercises/face-pull.html' },
+      { id: 'e24', name: 'Молотки с гантелями', muscle: 'Руки', sub: 'Бицепс', equip: 'dumbbell', kind: 'iso', initW: 10, step: 1, range: [10, 15], bare: false, tips: ['Нейтральный хват (ладони смотрят друг на друга).', 'Локти неподвижны у боков.'], mistake: 'Раскачка корпусом.', url: 'https://www.muscleandstrength.com/exercises/standing-hammer-curl.html' },
+      { id: 'e25', name: 'Подтягивания в гравитроне', muscle: 'Спина', sub: 'Спина', equip: 'machine', kind: 'base', initW: 20, step: 2.5, range: [8, 12], bare: true, assisted: true, tips: ['Начинай движение с опускания лопаток.', 'Тянись верхней частью груди к перекладине.'], mistake: 'Неполная амплитуда и рывки ногами.', url: 'https://www.muscleandstrength.com/exercises/pull-up.html' },
+      { id: 'e26', name: 'Сведения рук в бабочке', muscle: 'Грудь', sub: 'Грудь', equip: 'machine', kind: 'iso', initW: 25, step: 2.5, range: [10, 15], bare: false, tips: ['Локти чуть согнуты, грудь раскрыта.', 'Своди руки плавно с секундной паузой.'], mistake: 'Выведение плеч вперёд.', url: 'https://www.muscleandstrength.com/exercises/pec-dec.html' },
+      { id: 'e27', name: 'Планка на предплечьях', muscle: 'Пресс', sub: 'Пресс', equip: 'body', kind: 'core', initW: 0, step: 1, range: [30, 60], bare: true, tips: ['Тело образует прямую линию от макушки до пяток.', 'Подкрути таз и напряги пресс.'], mistake: 'Провисание поясницы или задранный таз.', url: 'https://www.muscleandstrength.com/exercises/hover.html' }
     ];
 
     // 2 FullBody sessions per week (Mon A, Thu B)
@@ -1166,20 +1210,148 @@
     const ruDate = (d = new Date()) => d.toLocaleDateString('ru-RU');
     const allEx = () => [...EXERCISES, ...(db.customEx || [])];
     const getEx = id => allEx().find(e => e.id === id) || EXERCISES[0];
-    const maxSets = ex => (ex && (ex.kind === 'base' || ex.kind === 'legs') ? 4 : 3);
+    const getSubMuscle = ex => (ex && (ex.sub || ex.muscle)) || 'Грудь';
+    const maxSets = ex => (ex && (ex.kind === 'base' || ex.kind === 'legs') ? 3 : 2);
+
+    // Real gym equipment weight helpers (prevents impossible weights like 6.9 kg)
+    function getGymRacks() {
+      const r = db.racks || {};
+      return {
+        dumbbell: Array.isArray(r.dumbbell) && r.dumbbell.length ? r.dumbbell : DEFAULT_RACKS.dumbbell,
+        curlMin: Number(r.curlMin)>0 ? Number(r.curlMin) : 0,
+        barMin: Number(r.barMin)>0 ? Number(r.barMin) : 0,
+        machineMin: Number(r.machineMin)>0 ? Number(r.machineMin) : 0,
+        barbellStep: Number(r.barbellStep) > 0 ? Number(r.barbellStep) : DEFAULT_RACKS.barbellStep,
+        machineStep: Number(r.machineStep) > 0 ? Number(r.machineStep) : DEFAULT_RACKS.machineStep
+      };
+    }
+
+    function getStepForEx(ex) {
+      if (!ex) return 2.5;
+      if (ex.bare) return ex.step || 1;
+      const racks = getGymRacks();
+      if (ex.equip === 'barbell') return racks.barbellStep;
+      if (ex.equip === 'machine') return Math.max(ex.step || 2.5, racks.machineStep);
+      return ex.step || 1;
+    }
+
+    function minWeight(ex) {
+      if(ex.bare)return 0;
+      const rack=getGymRacks();
+      if(ex.equip==='dumbbell')return rack.dumbbell[0];
+      return (ex.id==='e5'?rack.curlMin:ex.equip==='barbell'?rack.barMin:rack.machineMin)||getStepForEx(ex);
+    }
+
+    function snapWeight(rawW, ex, mode = 'nearest') {
+      if (!ex || (ex.bare && ex.kind === 'core') || rawW <= 0) return 0;
+      const racks = getGymRacks();
+      if (ex.equip === 'dumbbell') {
+        const list = racks.dumbbell;
+        if (rawW <= list[0]) return list[0];
+        if (rawW >= list[list.length - 1]) {
+          return list[list.length - 1];
+        }
+        if (mode === 'down') {
+          let best = list[0];
+          for (const v of list) { if (v <= rawW + 1e-6) best = v; else break; }
+          return best;
+        }
+        if (mode === 'up') {
+          for (const v of list) { if (v >= rawW - 1e-6) return v; }
+          return list[list.length - 1];
+        }
+        return list.reduce((a, b) => Math.abs(b - rawW) < Math.abs(a - rawW) ? b : a);
+      }
+      const step = getStepForEx(ex);
+      const floor=minWeight(ex);
+      const n=(rawW-floor)/step;
+      return round2(floor+step*Math.max(0,mode==='down'?Math.floor(n+1e-7):mode==='up'?Math.ceil(n-1e-7):Math.round(n)));
+    }
+
+    function nextAvailableWeight(curW, ex) {
+      if (!ex || (ex.bare && ex.kind === 'core')) return curW;
+      if (ex.bare && curW <= 0) return snapWeight(5, ex, 'up');
+      const racks = getGymRacks();
+      if (ex.equip === 'dumbbell') {
+        const next = racks.dumbbell.find(v => v > curW + 1e-6);
+        if (next !== undefined) return next;
+        return curW;
+      }
+      return snapWeight(curW+0.001,ex,'up');
+    }
+
+    function prevAvailableWeight(curW, ex) {
+      if (!ex || (ex.bare && ex.kind === 'core')) return 0;
+      const racks = getGymRacks();
+      if (ex.equip === 'dumbbell') {
+        const below = racks.dumbbell.filter(v => v < curW - 1e-6);
+        return below.length ? below[below.length - 1] : (ex.bare ? 0 : racks.dumbbell[0]);
+      }
+      const step = getStepForEx(ex);
+      if (ex.bare && curW <= step) return 0;
+      return snapWeight(curW-0.001,ex,'down');
+    }
+
+    function weightJumpPct(curW, nextW) {
+      if (!curW || curW <= 0 || nextW <= curW) return 0;
+      return (nextW - curW) / curW;
+    }
+
+    // Strictly <= 12.5% relative jump for direct load progression (small dumbbells build extra reps first)
+    function isSafeWeightJump(curW, nextW) {
+      const pct = weightJumpPct(curW, nextW);
+      return pct > 0 && pct <= 0.125;
+    }
+
+    // Fast deterministic 32-bit FNV-1a checksum for cloud integrity verification
+    function fnv1a(str) {
+      let h = 0x811c9dc5;
+      for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 0x01000193);
+      }
+      return (h >>> 0).toString(16).padStart(8, '0');
+    }
 
     /* =========================================================
        3. STATE, STORAGE & TELEGRAM MINI APP BRIDGE
        ========================================================= */
     const LS_KEY = 'kinetic_v1_data';
-    const TG_CHUNK_SIZE = 3600;
+    const LS_BACKUP_KEY = 'kinetic_v1_prev_backup';
+    const LS_SYNC_KEY = 'kinetic_v1_sync_ts';
+    const TG_CHUNK_SIZE = 3800;
+    const TG_MAX_CHUNKS = 400; // 2 A/B slots × 400 + 1 meta = 801 <= 1024 TG key limit (~1.5 MB per slot)
     const TG = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
     const IS_TG = !!(TG && (TG.initData || (TG.platform && TG.platform !== 'unknown')));
     let tgSyncTimer = null;
+    let activeCloudSlot = 'b';
+    let cloudSlotCounts = { a: 0, b: 0 };
+    let lastCloudMeta = null;
+    let cloudReadFailed = false;
+    let pendingCloudConflict = null;
+    let lastSyncAt = 0;
+    try { lastSyncAt = Number(localStorage.getItem(LS_SYNC_KEY)) || 0; } catch (e) {}
+
+    // Canonical hash of user data only (excludes volatile sync timestamps & active timer runtime)
+    function canonicalDataHash(obj) {
+      if (!obj || typeof obj !== 'object') return '';
+      const clean = {
+        ...obj,
+        meta: {
+          revision: obj.meta?.revision || 0,
+          updatedAt: obj.meta?.updatedAt || 0
+        },
+        timer: obj.timer ? { ...obj.timer, active: null } : null
+      };
+      return fnv1a(JSON.stringify(clean));
+    }
 
     function makeDefault() {
       return {
         theme: 'dark',
+        meta: { revision: 0, updatedAt: 0 },
+        medPause: false,
+        racks: { ...DEFAULT_RACKS, dumbbell: [...DEFAULT_RACKS.dumbbell] },
         history: [],
         draft: {},
         draftMeta: { readiness: 'normal' },
@@ -1199,8 +1371,13 @@
     let baseFilter = 'Все';
     let lastStrengthPts = [];
 
+    function supportsTG(version) {
+      if (!IS_TG) return false;
+      try { return !!TG.isVersionAtLeast?.(version); } catch { return false; }
+    }
+
     function tgHaptic(kind = 'light') {
-      if (!IS_TG || !TG.HapticFeedback) return;
+      if (!supportsTG('6.1') || !TG.HapticFeedback) return;
       try {
         if (kind === 'select') TG.HapticFeedback.selectionChanged();
         else if (kind === 'success') TG.HapticFeedback.notificationOccurred('success');
@@ -1221,13 +1398,13 @@
       if (!IS_TG) return;
       try {
         const bg = db.theme === 'light' ? '#F5F5F0' : '#0B0C0F';
-        TG.setHeaderColor?.(bg);
-        TG.setBackgroundColor?.(bg);
+        if (supportsTG('6.9')) TG.setHeaderColor?.(bg);
+        if (supportsTG('6.1')) TG.setBackgroundColor?.(bg);
       } catch (e) {}
     }
 
     function tgUpdateClosingGuard() {
-      if (!IS_TG) return;
+      if (!supportsTG('6.2')) return;
       try {
         const activeDraft = Object.values(db.draft || {}).some(d => d.checked && Object.values(d.checked).some(Boolean));
         if (activeDraft) TG.enableClosingConfirmation?.();
@@ -1235,221 +1412,371 @@
       } catch (e) {}
     }
 
-    function tgSaveCloud() {
-      if (!IS_TG || !TG.CloudStorage) return;
+    // Double-buffered (A/B slot) atomic write with checksum: never corrupts previous cloud snapshot
+    function tgSaveCloud(force = false) {
+      if (!supportsTG('6.9') || !TG.CloudStorage) return;
+      if (cloudReadFailed && !force) {
+        setSyncBadge('☁ Нет связи', false);
+        return;
+      }
       setSyncBadge('☁ TG...', true);
       clearTimeout(tgSyncTimer);
       tgSyncTimer = setTimeout(() => {
         try {
           const payload = JSON.stringify(db);
           const count = Math.ceil(payload.length / TG_CHUNK_SIZE);
-          if (count > 25) { setSyncBadge('Локально', false); return; }
-          let pending = count + 1;
+          if (count > TG_MAX_CHUNKS) { setSyncBadge('Локально', false); return; }
+          const nextSlot = activeCloudSlot === 'a' ? 'b' : 'a';
+          const prefix = 'k' + nextSlot + '_';
+          const hash = fnv1a(payload);
+          let pending = count;
           let failed = false;
-          const done = (err) => {
+
+          const onChunkDone = (err) => {
             if (err) failed = true;
-            if (--pending <= 0) setSyncBadge(failed ? '☁ Ошибка' : '☁ TG ✓', !failed);
+            if (--pending > 0) return;
+            if (failed) { setSyncBadge('☁ Ошибка', false); return; }
+
+            const prevSnap = (lastCloudMeta && lastCloudMeta.slot && lastCloudMeta.slot !== nextSlot)
+              ? {
+                  slot: lastCloudMeta.slot,
+                  n: lastCloudMeta.n,
+                  len: lastCloudMeta.len,
+                  hash: lastCloudMeta.hash || '',
+                  rev: lastCloudMeta.rev || 0,
+                  ts: lastCloudMeta.ts || 0
+                }
+              : null;
+
+            const metaObj = {
+              v: 2,
+              slot: nextSlot,
+              n: count,
+              rev: db.meta?.revision || 0,
+              ts: db.meta?.updatedAt || Date.now(),
+              len: payload.length,
+              hash,
+              prev: prevSnap
+            };
+
+            TG.CloudStorage.setItem('k_meta', JSON.stringify(metaObj), (metaErr) => {
+              if (metaErr) { setSyncBadge('☁ Ошибка', false); return; }
+              // Clean up trailing stale keys ONLY in nextSlot (keep prev slot untouched as intact fallback)
+              const prevCount = cloudSlotCounts[nextSlot] || 0;
+              if (prevCount > count) {
+                const stale = [];
+                for (let j = count; j < prevCount; j++) stale.push(prefix + j);
+                if (stale.length) TG.CloudStorage.removeItems?.(stale);
+              }
+              activeCloudSlot = nextSlot;
+              cloudSlotCounts[nextSlot] = count;
+              lastCloudMeta = metaObj;
+              cloudReadFailed = false;
+              lastSyncAt = Date.now();
+              try { localStorage.setItem(LS_SYNC_KEY, String(lastSyncAt)); } catch (e) {}
+              setSyncBadge('☁ TG ✓', true);
+            });
           };
-          TG.CloudStorage.setItem('k_meta', JSON.stringify({ n: count, ts: Date.now() }), done);
+
           for (let i = 0; i < count; i++) {
-            TG.CloudStorage.setItem('k_' + i, payload.slice(i * TG_CHUNK_SIZE, (i + 1) * TG_CHUNK_SIZE), done);
+            TG.CloudStorage.setItem(prefix + i, payload.slice(i * TG_CHUNK_SIZE, (i + 1) * TG_CHUNK_SIZE), onChunkDone);
           }
         } catch (e) {
           setSyncBadge('Локально', false);
         }
-      }, 700);
+      }, 650);
     }
 
-    function tgLoadCloud(onLoaded) {
-      if (!IS_TG || !TG.CloudStorage) return;
-      setSyncBadge('☁ Синхр...', true);
+    function applyCloudData(rawStr, onLoaded) {
       try {
-        TG.CloudStorage.getItem('k_meta', (err, metaStr) => {
-          if (err || !metaStr) {
-            setSyncBadge('☁ TG ✓', true);
-            if ((db.history || []).length > 0) tgSaveCloud();
-            return;
-          }
-          try {
-            const meta = JSON.parse(metaStr);
-            const keys = Array.from({ length: meta.n || 0 }, (_, i) => 'k_' + i);
-            if (!keys.length) { setSyncBadge('☁ TG ✓', true); return; }
-            TG.CloudStorage.getItems(keys, (err2, map) => {
-              if (err2 || !map) { setSyncBadge('☁ Ошибка', false); return; }
-              const joined = keys.map(k => map[k] || '').join('');
-              const cloudDb = JSON.parse(joined);
-              if (cloudDb && Array.isArray(cloudDb.history)) {
-                // Use cloud if it has >= workouts or local is empty
-                if (cloudDb.history.length >= (db.history || []).length) {
-                  localStorage.setItem(LS_KEY, joined);
-                  onLoaded();
-                } else {
-                  tgSaveCloud();
-                }
-              }
-              setSyncBadge('☁ TG ✓', true);
-            });
-          } catch (e) {
-            setSyncBadge('☁ TG ✓', true);
-          }
-        });
-      } catch (e) {
-        setSyncBadge('Локально', false);
-      }
-    }
-
-    function initTelegram() {
-      if (!IS_TG) {
-        setSyncBadge('Локально', false);
-        return;
-      }
-      try {
-        TG.ready();
-        TG.expand();
-        TG.disableVerticalSwipes?.();
-        tgApplyThemeChrome();
-        tgUpdateClosingGuard();
-        TG.BackButton?.onClick(() => {
-          if (document.getElementById('modalBg').classList.contains('open')) closeModal();
-        });
-        tgLoadCloud(() => {
-          loadDB();
-          initStrengthSel();
-          renderAll();
-          toast('Синхронизировано с Telegram Cloud');
-        });
+        const curLocal = localStorage.getItem(LS_KEY);
+        if (curLocal) localStorage.setItem(LS_BACKUP_KEY, curLocal);
+        localStorage.setItem(LS_KEY, rawStr);
+        onLoaded();
       } catch (e) {}
     }
 
-    function saveDB() {
+    function openCloudConflictModal(info) {
+      pendingCloudConflict = info;
+      const fmtTs = ts => ts ? new Date(ts).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+      openModal(`
+        <span class="kicker">КОНФЛИКТ СИНХРОНИЗАЦИИ</span>
+        <h3 class="mb-2">Версии данных отличаются</h3>
+        <div class="card" style="padding:10px 12px; margin-bottom:8px; background:var(--surface-2);">
+          <div><strong>На этом устройстве</strong></div>
+          <div class="muted tnum" style="font-size:12.5px;">Тренировок: ${info.localHist} · рев. #${info.localRev} · ${fmtTs(info.localTs)}</div>
+        </div>
+        <div class="card" style="padding:10px 12px; margin-bottom:10px; background:var(--surface-2);">
+          <div><strong>В облаке Telegram</strong></div>
+          <div class="muted tnum" style="font-size:12.5px;">Тренировок: ${info.cloudHist} · рев. #${info.cloudRev} · ${fmtTs(info.cloudTs)}</div>
+        </div>
+        <div class="row-gap mt-2">
+          <button class="btn-accent" onclick="resolveCloudConflict('cloud')">Взять из облака</button>
+          <button class="btn-ghost" onclick="resolveCloudConflict('local')">Оставить локальные</button>
+        </div>
+      `);
+    }
+
+    function resolveCloudConflict(choice) {
+      const info = pendingCloudConflict;
+      pendingCloudConflict = null;
+      closeModal();
+      if (!info) return;
+      if (choice === 'cloud') {
+        applyCloudData(info.raw, info.onLoaded);
+      } else {
+        db.meta = db.meta || { revision: 0, updatedAt: 0 };
+        db.meta.revision = Math.max(db.meta.revision || 0, info.cloudRev || 0) + 1;
+        db.meta.updatedAt = Date.now();
+        saveDB(false);
+        tgSaveCloud(true);
+        toast('Оставлены локальные данные');
+      }
+    }
+
+    function tgLoadCloud(onLoaded) {
+      if (!supportsTG('6.9') || !TG.CloudStorage) {
+        if (onLoaded) onLoaded();
+        return;
+      }
+      setSyncBadge('☁ TG...', true);
+      TG.CloudStorage.getItem('k_meta', (err, metaRaw) => {
+        if (err) {
+          cloudReadFailed = true;
+          setSyncBadge('☁ Нет связи', false);
+          if (onLoaded) onLoaded();
+          return;
+        }
+        cloudReadFailed = false;
+        if (!metaRaw) {
+          if ((db.history || []).length > 0 || Object.keys(db.body || {}).length > 0) {
+            tgSaveCloud(true);
+          } else {
+            setSyncBadge('☁ TG ✓', true);
+          }
+          if (onLoaded) onLoaded();
+          return;
+        }
+
+        let meta;
+        try { meta = JSON.parse(metaRaw); } catch (e) { meta = null; }
+        if (!meta || !meta.n) {
+          setSyncBadge('☁ TG ✓', true);
+          if (onLoaded) onLoaded();
+          return;
+        }
+
+        const primarySlot = meta.v === 2
+          ? { slot: meta.slot || 'a', n: meta.n, len: meta.len, hash: meta.hash || '', rev: meta.rev || 0, ts: meta.ts || 0, prefix: 'k' + (meta.slot || 'a') + '_' }
+          : { slot: 'a', n: meta.n, len: meta.len || 0, hash: '', rev: meta.rev || 0, ts: meta.ts || 0, prefix: 'k_' };
+
+        const fallbackSlot = (meta.v === 2 && meta.prev && meta.prev.n)
+          ? { slot: meta.prev.slot || 'b', n: meta.prev.n, len: meta.prev.len, hash: meta.prev.hash || '', rev: meta.prev.rev || 0, ts: meta.prev.ts || 0, prefix: 'k' + (meta.prev.slot || 'b') + '_' }
+          : null;
+
+        const readSlot = (slotInfo, fallback) => {
+          const keys = Array.from({ length: slotInfo.n }, (_, i) => slotInfo.prefix + i);
+          TG.CloudStorage.getItems(keys, (itemsErr, items) => {
+            if (itemsErr || !items) {
+              if (fallback) { readSlot(fallback, null); return; }
+              cloudReadFailed = true;
+              setSyncBadge('☁ Нет связи', false);
+              if (onLoaded) onLoaded();
+              return;
+            }
+            const rawStr = keys.map(k => items[k] ?? '').join('');
+            const lenOk = !slotInfo.len || rawStr.length === slotInfo.len;
+            const hashOk = !slotInfo.hash || fnv1a(rawStr) === slotInfo.hash;
+            let cloudDb = null;
+            if (lenOk && hashOk) {
+              try {
+                const parsed = JSON.parse(rawStr);
+                if (parsed && Array.isArray(parsed.history)) cloudDb = parsed;
+              } catch (e) {}
+            }
+            if (!cloudDb) {
+              if (fallback) { readSlot(fallback, null); return; }
+              cloudReadFailed = true;
+              setSyncBadge('☁ Ошибка копии', false);
+              if (onLoaded) onLoaded();
+              return;
+            }
+
+            activeCloudSlot = slotInfo.slot;
+            cloudSlotCounts[activeCloudSlot] = slotInfo.n;
+            lastCloudMeta = meta;
+
+            const localHash = canonicalDataHash(db);
+            const cloudHash = canonicalDataHash(cloudDb);
+            if (localHash === cloudHash) {
+              setSyncBadge('☁ TG ✓', true);
+              if (onLoaded) onLoaded();
+              return;
+            }
+
+            const localRev = db.meta?.revision || 0;
+            const cloudRev = cloudDb.meta?.revision || slotInfo.rev || 0;
+            const localTs = db.meta?.updatedAt || 0;
+            const cloudTs = cloudDb.meta?.updatedAt || slotInfo.ts || 0;
+            const isLocalVirgin = localRev === 0 && (db.history || []).length === 0 && isDraftEmpty(db.draft) && Object.keys(db.body || {}).length === 0;
+
+            if (isLocalVirgin || cloudRev > localRev) {
+              applyCloudData(rawStr, () => {
+                setSyncBadge('☁ TG ✓', true);
+                if (onLoaded) onLoaded();
+                if (!isLocalVirgin) toast('Загружено из Telegram Cloud');
+              });
+            } else if (localRev > cloudRev) {
+              tgSaveCloud(true);
+              if (onLoaded) onLoaded();
+            } else {
+              setSyncBadge('☁ Конфликт', false);
+              openCloudConflictModal({
+                raw: rawStr,
+                localHist: (db.history || []).length,
+                cloudHist: (cloudDb.history || []).length,
+                localRev,
+                cloudRev,
+                localTs,
+                cloudTs,
+                onLoaded: onLoaded || (() => {})
+              });
+            }
+          });
+        };
+
+        readSlot(primarySlot, fallbackSlot);
+      });
+    }
+
+    function saveDB(bumpRev = true) {
+      if (bumpRev) {
+        db.meta = db.meta || { revision: 0, updatedAt: 0 };
+        db.meta.revision = (db.meta.revision || 0) + 1;
+        db.meta.updatedAt = Date.now();
+      }
       try {
         localStorage.setItem(LS_KEY, JSON.stringify(db));
       } catch (e) {}
       tgUpdateClosingGuard();
-      tgSaveCloud();
+      if (bumpRev) tgSaveCloud();
     }
 
     function loadDB() {
+      const def = makeDefault();
       try {
         const raw = localStorage.getItem(LS_KEY);
         if (raw) {
           const p = JSON.parse(raw);
-          db = {
-            ...makeDefault(), ...p,
-            draftMeta: { ...makeDefault().draftMeta, ...(p.draftMeta || {}) },
-            timer: { ...makeDefault().timer, ...(p.timer || {}) },
-            food: { ...makeDefault().food, ...(p.food || {}) }
-          };
-          const needsRepair = (db.history || []).some(h => (h.rows || []).some(r => r.next && r.next.bioV !== 2));
-          if (needsRepair) {
-            recalculateHistory();
-            saveDB();
+          if (p && typeof p === 'object') {
+            db = {
+              ...def,
+              ...p,
+              meta: { ...def.meta, ...(p.meta || {}) },
+              racks: {
+                ...def.racks,
+                ...(p.racks || {}),
+                dumbbell: Array.isArray(p.racks?.dumbbell) && p.racks.dumbbell.length ? p.racks.dumbbell : [...def.racks.dumbbell]
+              },
+              history: Array.isArray(p.history) ? p.history : [],
+              draft: p.draft && typeof p.draft === 'object' ? p.draft : {},
+              draftMeta: { ...def.draftMeta, ...(p.draftMeta || {}) },
+              customEx: Array.isArray(p.customEx) ? p.customEx : [],
+              timer: { ...def.timer, ...(p.timer || {}) },
+              food: { ...def.food, ...(p.food || {}) },
+              body: p.body && typeof p.body === 'object' ? p.body : {}
+            };
           }
         }
       } catch (e) {
-        db = makeDefault();
+        db = def;
       }
       document.documentElement.setAttribute('data-theme', db.theme || 'dark');
-      tgApplyThemeChrome();
       viewTurn = curTurn();
     }
 
+    function initTelegram() {
+      if (!IS_TG) return;
+      try {
+        TG.ready?.();
+        TG.expand?.();
+        if (supportsTG('7.7')) TG.disableVerticalSwipes?.();
+        tgApplyThemeChrome();
+        if (supportsTG('6.1')) TG.BackButton?.onClick(() => {
+          if (document.getElementById('modalBg').classList.contains('open')) closeModal();
+        });
+      } catch (e) {}
+      tgLoadCloud(() => {
+        loadDB();
+        initStrengthSel();
+        renderAll();
+      });
+    }
+
     /* =========================================================
-       4. HELPERS, BIOLOGICAL LANDMARKS & PERIODIZATION MATH
+       4. PERIODIZATION, VOLUME LANDMARKS & BIOLOGICAL ENGINE
        ========================================================= */
     const curTurn = () => (db.history || []).length;
     const weekOf = t => 1 + (Math.floor(t / 2) % 8);
     const cycleOf = t => 1 + Math.floor(t / 16);
     const isDeload = t => weekOf(t) % 4 === 0;
-    const isPeak = t => weekOf(t) % 4 === 3;
-    const dayName = t => (t % 2 === 0 ? 'Понедельник · A' : 'Четверг · B');
-
-    // Weekly hypertrophy volume landmarks (sets/week for 2x FullBody)
-    const VOL_LANDMARKS = {
-      'Грудь': { mev: 4, mav: 9, mrv: 12 },
-      'Спина': { mev: 5, mav: 10, mrv: 14 },
-      'Ноги':  { mev: 4, mav: 8, mrv: 12 },
-      'Плечи': { mev: 4, mav: 8, mrv: 12 },
-      'Руки':  { mev: 4, mav: 8, mrv: 12 },
-      'Пресс': { mev: 2, mav: 5, mrv: 8 }
-    };
-
-    const RIR_VAL = { easy: 4, ok: 2.5, hard: 0.5 };
-    const getReadiness = () => (db.draftMeta && db.draftMeta.readiness) || 'normal';
-
-    // Biological e1RM adjusted for Reps In Reserve (Zourdos / Epley hybrid)
-    function calcBioE1RM(w, reps, rir = 2) {
-      if (!w || w <= 0 || !reps || reps <= 0) return 0;
-      const effReps = reps + Math.max(0, rir);
-      return round2(w * (1 + effReps / 30));
-    }
-
-    // Reverse formula: optimal working weight from e1RM for target reps & RIR
-    function weightFromE1RM(e1rm, targetReps, targetRir, step) {
-      if (!e1rm || e1rm <= 0) return 0;
-      const raw = e1rm / (1 + (targetReps + targetRir) / 30);
-      const s = step || 1;
-      return round2(Math.max(s, Math.round(raw / s) * s));
-    }
-
-    function isBarbellEx(ex) {
-      if (!ex || ex.bare) return false;
-      const n = ex.name.toLowerCase();
-      return n.includes('штанг') || n.includes('румынская') || n.includes('армейский');
-    }
+    const dayName = t => (t % 2 === 0 ? 'Понедельник' : 'Четверг');
 
     function phaseInfo(t) {
-      const m = weekOf(t) % 4;
-      if (m === 1) return { name: 'Втягивание', rir: 'RIR 3', targetRir: 3, desc: 'Нейромышечная адаптация: идеальная техника и ~3 повтора в запасе.', deload: false, peak: false };
-      if (m === 2) return { name: 'Накопление', rir: 'RIR 2', targetRir: 2, desc: 'Пик механического натяжения: рабочие подходы с запасом 2 повтора.', deload: false, peak: false };
-      if (m === 3) return { name: 'Пик (Overreach)', rir: 'RIR 1–2', targetRir: 1.5, desc: 'Сверхкомпенсация перед разгрузкой: +1 пиковый подход на базовых и ногах.', deload: false, peak: true };
-      return { name: 'Разгрузка (Deload)', rir: 'RIR 4+', targetRir: 4, desc: 'Сброс усталости ЦНС и связок (1 подход, −15% веса) для суперкомпенсации.', deload: true, peak: false };
+      const w = weekOf(t) % 4;
+      if (w === 1) return { name: 'Втягивание', rir: 'RIR 3', desc: 'Плавный вход после разгрузки · стабилизация техники и связок', deload: false };
+      if (w === 2) return { name: 'Накопление', rir: 'RIR 2', desc: 'Основной рост повторений и рабочих весов в зоне гипертрофии', deload: false };
+      if (w === 3) return { name: 'Закрепление', rir: 'RIR 2', desc: 'Закрепление объёма и силы перед плановой разгрузкой', deload: false };
+      return { name: 'Разгрузка (Deload)', rir: 'RIR 4+', desc: 'Облегчённый объём и вес для полного восстановления ЦНС', deload: true };
     }
 
-    /* =========================================================
-       5. BIOLOGICAL COACH PROGRESSION ENGINE
-       ========================================================= */
-    function lastRecord(exId) {
-      for (let i = db.history.length - 1; i >= 0; i--) {
-        const rows = db.history[i].rows || [];
-        for (let j = rows.length - 1; j >= 0; j--) {
-          if (rows[j].exId === exId && rows[j].next) return rows[j];
-        }
-      }
-      return null;
+    const VOL_LANDMARKS = {
+      'Грудь': { mev: 4, mav: 8, mrv: 12 },
+      'Спина': { mev: 5, mav: 10, mrv: 14 },
+      'Квадрицепсы': { mev: 3, mav: 6, mrv: 10 },
+      'Задняя бедра': { mev: 3, mav: 6, mrv: 10 },
+      'Средние дельты': { mev: 3, mav: 6, mrv: 10 },
+      'Задние дельты': { mev: 3, mav: 6, mrv: 10 },
+      'Бицепс': { mev: 3, mav: 6, mrv: 10 },
+      'Трицепс': { mev: 3, mav: 6, mrv: 10 },
+      'Пресс': { mev: 2, mav: 4, mrv: 8 }
+    };
+
+    const MAX_DAY_SETS = 17;
+    const maxSetsForDay = t => (t % 2 === 1 ? 18 : MAX_DAY_SETS);
+    const getReadiness = () => db.draftMeta?.readiness || 'normal';
+    const isBarbellEx = ex => !!(ex && ex.equip === 'barbell');
+
+    function estimateE1RM(w, reps, rpe) {
+      if (!w || w <= 0 || !reps || reps <= 0) return 0;
+      const rirBonus = rpe === 'easy' ? 4 : rpe === 'ok' ? 2.5 : rpe === 'hard' ? 0.5 : 2;
+      return round2(w * (1 + (reps + rirBonus) / 30));
     }
 
     function getCalibrationStats() {
-      const uniqueIds = [...new Set(SLOTS.flat().map(s => s.ex))];
-      let done = 0;
-      uniqueIds.forEach(id => {
-        const rec = lastRecord(id);
-        if (rec && rec.next && rec.next.calibrated) done++;
-      });
-      return { done, total: uniqueIds.length, complete: done >= uniqueIds.length };
+      const ids = [...new Set([...SLOTS[0], ...SLOTS[1]].map(s => s.ex))];
+      const done = ids.filter(id =>
+        (db.history || []).some(h => (h.rows || []).some(r => r.exId === id && r.actual && r.actual.length > 0))
+      ).length;
+      return { done, total: ids.length, complete: done >= ids.length };
     }
 
-    function weeklyMuscleSetsPlanned(t, useDraft = (t === curTurn())) {
-      const start = t - (t % 2);
-      const map = {};
-      MUSCLES.forEach(m => map[m] = 0);
-      [0, 1].forEach(dIdx => {
-        const dt = start + dIdx;
-        if (dt < curTurn()) {
-          (db.history[dt].rows || []).forEach(r => {
-            const m = getEx(r.exId).muscle;
-            if (map[m] !== undefined) map[m] += (r.actual || []).length;
-          });
-        } else {
-          SLOTS[dIdx].forEach(sObj => {
-            const exId = (useDraft && dt === curTurn() && db.draft[sObj.s]?.exId) || sObj.ex;
-            const b = basePlan(exId);
-            const m = getEx(exId).muscle;
-            if (map[m] !== undefined) map[m] += b.sets;
-          });
-        }
-      });
-      return map;
+    function getExHistory(exId, limit = 3) {
+      const out = [];
+      for (let i = (db.history || []).length - 1; i >= 0 && out.length < limit; i--) {
+        const h = db.history[i];
+        const r = (h.rows || []).find(x => x.exId === exId && x.actual && x.actual.length > 0);
+        if (r) out.push({ date: h.date, turn: typeof h.turn === 'number' ? h.turn : i, actual: r.actual, rpe: r.rpe });
+      }
+      return out;
+    }
+
+    function lastRecord(exId) {
+      for (let i = (db.history || []).length - 1; i >= 0; i--) {
+        const r = (db.history[i].rows || []).find(x => x.exId === exId && x.next);
+        if (r) return r;
+      }
+      return null;
     }
 
     function basePlan(exId) {
@@ -1462,149 +1789,250 @@
           reps: rec.next.reps,
           wins: rec.next.wins || 0,
           fails: rec.next.fails || 0,
-          e1rm: rec.next.e1rm || 0,
+          weightStreak: rec.next.weightStreak || 0,
+          pendingWeight: rec.next.pendingWeight != null ? rec.next.pendingWeight : null,
+          pendingWeightCount: rec.next.pendingWeightCount || 0,
           calibrated: rec.next.calibrated !== false,
           badge: rec.next.badge || '',
-          note: rec.next.note || 'Текущий рабочий план'
+          note: rec.next.note || 'По плану тренера'
         };
       }
+      const initSets = (ex.kind === 'base' || ex.kind === 'legs') ? 2 : 1;
+      const initW = (ex.bare && !ex.assisted) ? 0 : snapWeight(ex.initW || 20, ex, 'nearest');
       return {
-        w: ex.bare ? 0 : (ex.initW ?? 20),
-        sets: ex.kind === 'base' ? 2 : 1,
+        w: initW,
+        sets: initSets,
         reps: ex.range[0],
         wins: 0,
         fails: 0,
-        e1rm: 0,
+        weightStreak: 0,
+        pendingWeight: null,
+        pendingWeightCount: 0,
         calibrated: false,
         badge: 'Калибровка',
-        note: 'Этап калибровки: подбери комфортный вес, сделай рабочие повторы и оцени RIR — тренер рассчитает твой e1RM.'
+        note: 'Первая тренировка: подбери комфортный вес и отметь RIR'
       };
     }
 
-    function dayPeakBonusMap(t, useDraft = (t === curTurn())) {
-      const map = {};
-      if (!isPeak(t)) return map;
-      if (t === curTurn() && getReadiness() === 'tired') return map;
-      const daySlots = SLOTS[t % 2] || [];
+    function wavePlan(base, ex, t, isPeakBonus, readiness = 'normal') {
+      const p = { ...base, isPeakBonus: false, cnsTrim: false };
+      if (ex.equip==='dumbbell' && base.w>0 && !getGymRacks().dumbbell.includes(base.w)){
+        p.badge='Проверь гантели';
+        p.note='Веса из истории нет в списке. Уточни доступный ряд в настройках.';
+      }
+      if (isDeload(t)) {
+        p.sets = 1;
+        p.reps = Math.max(6, Math.floor(base.reps * 0.75));
+        if (ex.assisted) {
+          p.w = snapWeight((base.w || 0) + Math.max(getStepForEx(ex), base.w * 0.15), ex, 'up');
+        } else if (!(ex.bare && base.w === 0) && base.w > 0) {
+          p.w = snapWeight(base.w * 0.85, ex, 'down');
+        }
+        if(!ex.assisted && p.w>base.w)p.w=base.w;
+        p.badge = 'DELOAD';
+        p.note = 'Разгрузка: 1 лёгкий подход для восстановления ЦНС и связок';
+        return p;
+      }
+      if (base.calibrated && readiness === 'tired' && p.sets >= 2) {
+        p.sets -= 1;
+        p.cnsTrim = true;
+        p.badge = 'ЦНС −1 подх.';
+        p.note = 'Режим усталости ЦНС: рабочий вес сохранён, объём снижен на 1 подход';
+      } else if (isPeakBonus && base.calibrated && p.sets < maxSets(ex)) {
+        p.sets += 1;
+        p.isPeakBonus = true;
+        p.badge = 'ПИК +1 подх.';
+        p.note = 'Закрепляющая неделя: +1 рабочий подход к объёму';
+      }
+      return p;
+    }
+
+    function dayPeakBonusMap(t, isLive, saved = {}) {
+      if (isDeload(t) || weekOf(t) % 4 !== 3) return {};
+      if (isLive && getReadiness() === 'tired') return {};
+      const daySlots = SLOTS[t % 2];
       let totalSets = 0;
-      const eligible = [];
-      daySlots.forEach(slotObj => {
-        const exId = (useDraft && db.draft[slotObj.s]?.exId) || slotObj.ex;
+      const subSets = {};
+      const candidates = [];
+
+      daySlots.forEach(sObj => {
+        const exId = saved[sObj.s] || (isLive && db.draft[sObj.s]?.exId) || sObj.ex;
         const ex = getEx(exId);
         const b = basePlan(exId);
         totalSets += b.sets;
-        if ((ex.kind === 'base' || ex.kind === 'legs') && b.sets < maxSets(ex)) {
-          eligible.push(slotObj.s);
+        const sub = getSubMuscle(ex);
+        subSets[sub] = (subSets[sub] || 0) + b.sets;
+        if (b.calibrated && (ex.kind === 'base' || ex.kind === 'legs') && b.sets < maxSets(ex)) {
+          candidates.push({ slot: sObj.s, sub, sets: b.sets });
         }
       });
-      eligible.forEach(s => {
-        if (totalSets < 20) {
-          map[s] = true;
-          totalSets++;
-        }
+
+      if (totalSets >= MAX_DAY_SETS || !candidates.length) return {};
+      candidates.sort((a, b) => (subSets[a.sub] || 0) - (subSets[b.sub] || 0) || a.sets - b.sets);
+      const best = candidates[0];
+      const lm = VOL_LANDMARKS[best.sub] || { mrv: 12 };
+      if ((subSets[best.sub] || 0) + 1 > lm.mrv) return {};
+      return { [best.slot]: true };
+    }
+
+    function daySetCaps(t, isLive, saved = {}) {
+      const daySlots = SLOTS[t % 2];
+      const pMap = dayPeakBonusMap(t, isLive, saved);
+      const readiness = isLive ? getReadiness() : 'normal';
+      const capLimit = maxSetsForDay(t);
+      const protectCompounds = !isDeload(t) && readiness !== 'tired';
+      const items = daySlots.map(sObj => {
+        const exId = saved[sObj.s] || (isLive && db.draft[sObj.s]?.exId) || sObj.ex;
+        const ex = getEx(exId);
+        const p = wavePlan(basePlan(exId), ex, t, !!pMap[sObj.s], readiness);
+        const isCompound = ex.kind === 'base' || ex.kind === 'legs';
+        return {
+          slot: sObj.s,
+          sets: p.sets,
+          isPeak: p.isPeakBonus,
+          isCompound,
+          minSets: (protectCompounds && isCompound) ? 2 : 1
+        };
       });
-      return map;
+      let sum = items.reduce((s, x) => s + x.sets, 0);
+      while (sum > capLimit) {
+        const cand = items
+          .filter(x => x.sets > x.minSets)
+          .sort((a, b) =>
+            (a.isCompound ? 1 : 0) - (b.isCompound ? 1 : 0) ||
+            (b.isPeak ? 1 : 0) - (a.isPeak ? 1 : 0) ||
+            b.sets - a.sets
+          )[0];
+        if (!cand) break;
+        cand.sets -= 1;
+        sum -= 1;
+      }
+      const caps = {};
+      items.forEach(x => { caps[x.slot] = x.sets; });
+      return caps;
     }
 
-    function wavePlan(b, ex, t, hasPeakBonus, readiness = 'normal') {
-      if (isDeload(t)) {
-        const step = ex.step || 1;
-        const rawW = ex.bare ? 0 : Math.max(step, Math.round((b.w * 0.85) / step) * step);
-        return {
-          ...b,
-          w: round2(rawW),
-          sets: 1,
-          reps: Math.max(6, Math.floor(b.reps * 0.75)),
-          isPeakBonus: false,
-          cnsTrim: false,
-          badge: 'DELOAD',
-          note: 'Разгрузка ЦНС: 1 подход, −15% веса, восстановление суперкомпенсации'
-        };
+    function evalSetsMetrics(completedSets, plan, ex, isFirstTime, t) {
+      const actualSum = completedSets.reduce((s, z) => s + z[1], 0);
+      const targetSum = plan.sets * plan.reps;
+      const minPassSum = Math.max(1, targetSum - (plan.sets >= 3 ? 1 : 0));
+      const [lo] = ex.range || [8, 10];
+
+      // Support optional lighter warm-up set(s) logged before all full working sets
+      let workSets = completedSets;
+      if (completedSets.length > plan.sets) {
+        const tail = completedSets.slice(-plan.sets);
+        const tailW = tail.map(z => z[0]);
+        const lead = completedSets.slice(0,-plan.sets);
+        const lighter = lead.every(([w]) => ex.assisted ? w > tailW[0] : w < tailW[0]);
+        if (tailW.length && Math.min(...tailW) === Math.max(...tailW) && (lighter || !isFirstTime)) {
+          workSets = tail;
+        }
       }
-      if (readiness === 'tired' && b.sets >= 2 && b.calibrated) {
-        return {
-          ...b,
-          sets: b.sets - 1,
-          isPeakBonus: false,
-          cnsTrim: true,
-          badge: 'ЦНС −1 подх.',
-          note: 'Авторегуляция усталости: объём снижен на 1 подход при сохранении рабочего веса'
-        };
-      }
-      if (hasPeakBonus) {
-        return {
-          ...b,
-          sets: b.sets + 1,
-          isPeakBonus: true,
-          cnsTrim: false,
-          badge: 'ПИК +1 ПОДХ.',
-          note: 'Пиковая неделя волны: +1 стимулирующий подход перед Deload'
-        };
-      }
-      return { ...b, isPeakBonus: false, cnsTrim: false };
+
+      const weights = workSets.map(z => z[0]);
+      const repsArr = workSets.map(z => z[1]);
+      const minCheckedW = weights.length ? Math.min(...weights) : 0;
+      const maxCheckedW = weights.length ? Math.max(...weights) : 0;
+      const isBodyweightPlan = !!(ex.bare && plan.w === 0 && maxCheckedW === 0);
+      const weightConsistent = isBodyweightPlan ? true : (weights.length > 0 && minCheckedW === maxCheckedW);
+      const setsBalanced = repsArr.length >= plan.sets && Math.min(...repsArr) >= Math.max(1, plan.reps - 1);
+      const confirmedW = weightConsistent ? maxCheckedW : 0;
+      const confirmedSum = workSets.reduce((s, z) => s + z[1], 0);
+      const workSetCount = workSets.length;
+      const weightBelowPlan = ex.assisted
+        ? (!isFirstTime && !isDeload(t) && weights.length > 0 && maxCheckedW > plan.w)
+        : (!(ex.bare && plan.w === 0) && !isFirstTime && !isDeload(t) && weights.length > 0 && minCheckedW < plan.w);
+
+      // Manual weight step-up: all target sets completed at a uniform harder load within valid exercise rep range
+      const manualRangeOk = repsArr.length >= plan.sets &&
+        Math.min(...repsArr) >= lo &&
+        (Math.max(...repsArr) - Math.min(...repsArr) <= 2);
+      const isHarderManual = ex.assisted ? (confirmedW < plan.w) : (confirmedW > plan.w);
+      const isManualStepUp = !isFirstTime && !isDeload(t) && ex.kind !== 'core' &&
+        weightConsistent && isHarderManual && manualRangeOk;
+
+      return {
+        actualSum,
+        targetSum,
+        minPassSum,
+        minCheckedW,
+        maxCheckedW,
+        weightConsistent,
+        setsBalanced,
+        confirmedW,
+        confirmedSum,
+        workSetCount,
+        weightBelowPlan,
+        isManualStepUp
+      };
     }
 
-    function ensureDraft(slotObj, t = curTurn()) {
-      if (!db.draft[slotObj.s]) {
+    function ensureDraft(sObj, t) {
+      if (!db.draft[sObj.s]) {
+        const ex = getEx(sObj.ex);
         const pMap = dayPeakBonusMap(t, true);
-        const ex = getEx(slotObj.ex);
-        const p = wavePlan(basePlan(slotObj.ex), ex, t, !!pMap[slotObj.s], getReadiness());
-        db.draft[slotObj.s] = {
-          exId: slotObj.ex,
-          sets: Array.from({ length: p.sets }, () => [String(p.w), String(p.reps)]),
+        const caps = daySetCaps(t, true);
+        const p = wavePlan(basePlan(sObj.ex), ex, t, !!pMap[sObj.s], getReadiness());
+        const cappedSets = caps[sObj.s] !== undefined ? Math.min(p.sets, caps[sObj.s]) : p.sets;
+        db.draft[sObj.s] = {
+          exId: sObj.ex,
+          sets: Array.from({ length: cappedSets }, () => [String(p.w), String(p.reps)]),
           checked: {},
           rpe: ''
         };
       }
-      return db.draft[slotObj.s];
+      return db.draft[sObj.s];
     }
 
-    function slotModel(slotObj, t = viewTurn) {
+    function slotModel(sObj, t) {
       const live = t === curTurn();
-      const readiness = live ? getReadiness() : 'normal';
-      const d = live ? ensureDraft(slotObj, t) : null;
-      const exId = d ? d.exId : slotObj.ex;
+      const d = live ? ensureDraft(sObj, t) : { exId: sObj.ex, sets: [], checked: {}, rpe: '' };
+      const exId = d.exId || sObj.ex;
       const ex = getEx(exId);
       const b = basePlan(exId);
-      const pMap = dayPeakBonusMap(t, live);
-      const p = wavePlan(b, ex, t, !!pMap[slotObj.s], readiness);
       const isFirstTime = !b.calibrated;
-
-      const draftSets = d ? d.sets : Array.from({ length: p.sets }, () => [String(p.w), String(p.reps)]);
-      const checked = d ? (d.checked || {}) : {};
-      const rpe = d ? (d.rpe || '') : '';
-
-      const completedSets = [];
-      draftSets.forEach((row, idx) => {
-        if (checked[idx]) {
-          const w = pNum(row[0]);
-          const rp = pNum(row[1], true);
-          if (validW(w, ex) && rp > 0) completedSets.push([w, rp]);
-        }
-      });
-
-      const actualSum = completedSets.reduce((s, [, rp]) => s + rp, 0);
-      const targetSum = p.sets * p.reps;
-      const minPassSum = targetSum - (p.sets >= 3 ? 2 : 0);
-      const checkedWeights = completedSets.map(([w]) => w);
-      const minCheckedW = checkedWeights.length ? Math.min(...checkedWeights) : null;
-      const maxCheckedW = checkedWeights.length ? Math.max(...checkedWeights) : null;
-      const displayW = (isFirstTime && maxCheckedW !== null) ? maxCheckedW : p.w;
-      const weightBelowPlan = !isFirstTime && !isDeload(t) && !ex.bare && minCheckedW !== null && minCheckedW < p.w;
-      const isDone = rpe === 'skip' || (['easy', 'ok', 'hard'].includes(rpe) && completedSets.length > 0);
-
-      // Live estimated 1RM for display
-      const rirEst = RIR_VAL[rpe] ?? phaseInfo(t).targetRir;
-      let liveE1RM = b.e1rm || 0;
-      if (!ex.bare && completedSets.length) {
-        liveE1RM = Math.max(...completedSets.map(([w, rp]) => calcBioE1RM(w, rp, rirEst)));
-      } else if (!ex.bare && !liveE1RM && displayW > 0) {
-        liveE1RM = calcBioE1RM(displayW, p.reps, phaseInfo(t).targetRir);
+      const pMap = dayPeakBonusMap(t, live);
+      const caps = daySetCaps(t, live);
+      const p = wavePlan(b, ex, t, !!pMap[sObj.s], live ? getReadiness() : 'normal');
+      if (caps[sObj.s] !== undefined && p.sets > caps[sObj.s]) {
+        p.sets = caps[sObj.s];
+        p.isPeakBonus = false;
       }
 
+      const draftSets = live
+        ? (d.sets && d.sets.length ? d.sets : Array.from({ length: p.sets }, () => [String(p.w), String(p.reps)]))
+        : Array.from({ length: p.sets }, () => [String(p.w), String(p.reps)]);
+      const checked = live ? (d.checked || {}) : {};
+      const rpe = live ? (d.rpe || '') : '';
+
+      const completedSets = [];
+      draftSets.forEach((pair, idx) => {
+        if (!checked[idx] || pair[2] === true) return;
+        const w = pNum(pair[0]);
+        const rp = pNum(pair[1], true);
+        if (validW(w, ex) && rp > 0) completedSets.push([w, rp]);
+      });
+
+      const metrics = evalSetsMetrics(completedSets, p, ex, isFirstTime, t);
+      let compState = 'pending';
+      if (rpe === 'skip') {
+        compState = 'skip';
+      } else if (completedSets.length > 0) {
+        const isRegularFull = metrics.setsBalanced && metrics.weightConsistent && metrics.confirmedSum >= metrics.minPassSum && !metrics.weightBelowPlan;
+        compState = (isRegularFull || metrics.isManualStepUp) ? 'full' : 'partial';
+      }
+
+      const isDone = rpe === 'skip' || (completedSets.length > 0 && ['easy', 'ok', 'hard'].includes(rpe));
+      const firstInputW = pNum(draftSets.find(pair=>pair[2]!==true)?.[0]);
+      const displayW = live && validW(firstInputW, ex) ? firstInputW : p.w;
+      const e1rmW = metrics.maxCheckedW > 0 ? metrics.maxCheckedW : displayW;
+      const e1rmReps = completedSets.length ? Math.max(...completedSets.map(z => z[1])) : p.reps;
+      const liveE1RM = estimateE1RM(e1rmW, e1rmReps, rpe || 'ok');
+
       return {
-        slot: slotObj.s,
-        slotObj,
+        slot: sObj.s,
+        slotObj: sObj,
         exId,
         ex,
         base: b,
@@ -1614,227 +2042,438 @@
         checked,
         rpe,
         completedSets,
-        actualSum,
-        targetSum,
-        minPassSum,
-        minCheckedW,
-        maxCheckedW,
+        ...metrics,
+        compState,
+        isDone,
         displayW,
-        liveE1RM,
-        weightBelowPlan,
-        isDone
+        liveE1RM
       };
     }
 
-    function pickSetWinners(models, t, status, readiness = 'normal') {
-      const winners = new Set();
-      if (status !== 'ok' || isDeload(t) || readiness === 'tired') return winners;
-      const totalPlanned = models.reduce((s, m) => s + m.base.sets, 0);
-      if (totalPlanned >= 20) return winners;
+    function progressedEarlierThisWeek(exId, t) {
+      if (t % 2 !== 1) return false;
+      const prevDay = (db.history || []).find((h,i) => (h.turn ?? i) === t-1);
+      if (!prevDay || !Array.isArray(prevDay.rows)) return false;
+      return prevDay.rows.some(r => r.exId === exId && r.next && r.next.progressed);
+    }
 
-      const weekMap = weeklyMuscleSetsPlanned(t, true);
-      const lastBump = {};
-      MUSCLES.forEach(m => lastBump[m] = -1);
-      db.history.forEach((h, idx) => {
-        (h.rows || []).forEach(r => {
-          if (r.next && r.next.badge === '▲ +1 подх.') {
-            lastBump[getEx(r.exId).muscle] = idx;
-          }
-        });
-      });
+    function pickSetWinners(models, t, readiness = 'normal') {
+      const maxBumps = 1;
+      if (isDeload(t) || readiness === 'tired') return new Set();
 
-      const candidates = [];
-      models.forEach((m, idx) => {
-        if (m.isFirstTime || m.rpe === 'skip' || m.rpe === 'hard') return;
-        if (!['easy', 'ok'].includes(m.rpe)) return;
-        if (m.base.sets >= maxSets(m.ex)) return;
-        if (m.weightBelowPlan) return;
-        const lm = VOL_LANDMARKS[m.ex.muscle] || { mev: 4, mav: 8, mrv: 12 };
-        const curWeekSets = weekMap[m.ex.muscle] || 0;
-        if (curWeekSets >= lm.mrv) return; // Never push above MRV
-        const ok = m.completedSets.length >= m.sets && m.actualSum >= m.minPassSum;
-        if (!ok) return;
+      const capLimit = maxSetsForDay(t);
+      const curDayTotal = models.reduce((s, m) => s + m.base.sets, 0);
+      if (curDayTotal + maxBumps > capLimit) return new Set();
 
-        // Faster volume ramp while below MAV (1 good session if easy or below MEV, else 2)
-        const needWins = (curWeekSets < lm.mev || (curWeekSets < lm.mav && m.rpe === 'easy')) ? 0 : 1;
-        if ((m.base.wins || 0) >= needWins) {
-          candidates.push({
-            idx,
-            belowMev: curWeekSets < lm.mev ? 0 : (curWeekSets < lm.mav ? 1 : 2),
-            last: lastBump[m.ex.muscle] ?? -1,
-            sets: m.base.sets
+      // Calculate weekly sub-muscle volume across Mon + Thu
+      const wkStart = t - (t % 2);
+      const weekSubSets = {};
+      [0, 1].forEach(dIdx => {
+        const dt = wkStart + dIdx;
+        if (dt === t) {
+          models.forEach(m => {
+            const sub = getSubMuscle(m.ex);
+            weekSubSets[sub] = (weekSubSets[sub] || 0) + m.base.sets;
+          });
+        } else if (dt < curTurn() && db.history[dt]) {
+          (db.history[dt].rows || []).forEach(r => {
+            const sub = getSubMuscle(getEx(r.exId));
+            weekSubSets[sub] = (weekSubSets[sub] || 0) + ((r.actual || []).length || r.sets || 0);
+          });
+        } else {
+          SLOTS[dIdx].forEach(sObj => {
+            const sub = getSubMuscle(getEx(sObj.ex));
+            weekSubSets[sub] = (weekSubSets[sub] || 0) + basePlan(sObj.ex).sets;
           });
         }
       });
 
-      candidates.sort((a, b) => a.belowMev - b.belowMev || a.last - b.last || a.sets - b.sets || a.idx - b.idx);
-      // Allow up to 2 volume bumps per session while below MAV, otherwise 1
-      const maxBumps = (readiness === 'peak' || (candidates[0] && candidates[0].belowMev <= 1)) ? 2 : 1;
-      for (let i = 0; i < Math.min(maxBumps, candidates.length); i++) {
-        if (totalPlanned + winners.size < 20) winners.add(candidates[i].idx);
-      }
-      return winners;
+      const candidates = [];
+      models.forEach((m, idx) => {
+        if (m.compState !== 'full') return;
+        if (!['easy', 'ok'].includes(m.rpe)) return;
+        if (!m.base.calibrated || (m.base.wins || 0) < 1) return;
+        if (m.base.sets >= maxSets(m.ex)) return;
+        if (progressedEarlierThisWeek(m.exId, t)) return;
+        const sub = getSubMuscle(m.ex);
+        const lm = VOL_LANDMARKS[sub] || { mev: 3, mav: 6, mrv: 10 };
+        const curSub = weekSubSets[sub] || 0;
+        if (curSub + 1 > lm.mrv) return;
+        const belowMev = curSub < lm.mev ? 1 : 0;
+        const deficit = lm.mav - curSub;
+        const isCompound = m.ex.kind === 'base' || m.ex.kind === 'legs';
+        const rot = (idx + t) % 10;
+        candidates.push({ idx, belowMev, deficit, sets: m.base.sets, isCompound, rot });
+      });
+
+      if (!candidates.length) return new Set();
+      candidates.sort((a, b) =>
+        b.belowMev - a.belowMev ||
+        b.deficit - a.deficit ||
+        (b.isCompound ? 1 : 0) - (a.isCompound ? 1 : 0) ||
+        a.sets - b.sets ||
+        a.rot - b.rot
+      );
+      return new Set(candidates.slice(0, maxBumps).map(c => c.idx));
     }
 
+    /* =========================================================
+       5. BIOLOGICAL PROGRESSION ALGORITHM (computeNext)
+       ========================================================= */
     function computeNext(models, t, status, readiness = 'normal') {
-      const setWinners = pickSetWinners(models, t, status, readiness);
-      const nextPhase = phaseInfo(t + 2);
+      const setWinners = (status === 'ok') ? pickSetWinners(models, t, readiness) : new Set();
 
       return models.map((m, idx) => {
         const [lo, hi] = m.ex.range;
-        const step = m.ex.step || 1;
         const p = {
           w: m.base.w,
           sets: m.base.sets,
           reps: m.base.reps,
           wins: m.base.wins || 0,
           fails: m.base.fails || 0,
-          e1rm: m.base.e1rm || 0,
-          calibrated: true,
-          bioV: 2
+          weightStreak: m.base.weightStreak || 0,
+          pendingWeight: m.base.pendingWeight != null ? m.base.pendingWeight : null,
+          pendingWeightCount: m.base.pendingWeightCount || 0,
+          calibrated: m.base.calibrated,
+          progressed: false
         };
-        const okSets = m.completedSets || [];
 
-        if (status === 'skip' || m.rpe === 'skip' || !okSets.length) {
-          return { ...p, calibrated: m.base.calibrated, wins: 0, badge: '', note: 'Пропуск · нагрузка сохранена' };
+        if (status === 'stop') {
+          p.wins = 0;
+          return { ...p, badge: 'Пауза · симпт.', note: 'Занятие остановлено по самочувствию — повышение нагрузки заблокировано' };
         }
 
-        const rirVal = RIR_VAL[m.rpe] ?? 2.5;
-        const topW = Math.max(...okSets.map(z => z[0]));
-        const avgR = Math.round(m.actualSum / okSets.length);
-        const sessionE1RM = m.ex.bare ? 0 : Math.max(...okSets.map(([w, rp]) => calcBioE1RM(w, rp, rirVal)));
-        if (sessionE1RM > 0) p.e1rm = sessionE1RM;
-
-        // -----------------------------------------------------------
-        // STAGE 1: BIOLOGICAL CALIBRATION (e1RM + RIR → Optimal Load)
-        // -----------------------------------------------------------
-        if (m.isFirstTime) {
-          p.w = topW;
-          p.sets = Math.min(maxSets(m.ex), Math.max(1, okSets.length));
-          p.fails = 0;
-
-          if (m.rpe === 'hard') {
-            p.reps = Math.max(lo, Math.min(hi, avgR));
-            p.wins = 0;
-            return {
-              ...p,
-              badge: 'База (e1RM)',
-              note: `Калибровка завершена${sessionE1RM ? ` (1ПМ ≈ ${fmt(sessionE1RM)} кг)` : ''} · закрепи вес с лучшим запасом`
-            };
-          }
-
-          // If easy (RIR 4+) on weighted exercise → jump directly to optimal hypertrophy intensity (RIR 2)
-          if (!m.ex.bare && m.ex.kind !== 'core' && m.rpe === 'easy' && sessionE1RM > 0) {
-            const idealW = weightFromE1RM(sessionE1RM, lo, nextPhase.targetRir || 2, step);
-            // Safety cap: max +15% or +2 steps from actually lifted weight
-            const maxSafeW = round2(Math.min(topW * 1.15, topW + step * 2));
-            const targetW = round2(Math.min(idealW, maxSafeW));
-            if (targetW > topW) {
-              p.w = targetW;
-              p.reps = lo;
-              p.wins = 0;
-              return {
-                ...p,
-                badge: `⚡ e1RM +${fmt(round2(targetW - topW))} кг`,
-                note: `Калибровка (1ПМ ≈ ${fmt(sessionE1RM)} кг): вес был лёгким (RIR 4+) → выход в зону гипертрофии`
-              };
-            }
-          }
-
-          p.wins = 1;
-          const nextR = Math.min(hi, Math.max(lo, avgR + 1));
-          if (nextR > avgR) {
-            p.reps = nextR;
-            return {
-              ...p,
-              badge: '▲ +1 повт.',
-              note: `Калибровка завершена${sessionE1RM ? ` (1ПМ ≈ ${fmt(sessionE1RM)} кг)` : ''} → рост объёма до ${p.sets}×${nextR}`
-            };
-          }
-
-          p.reps = hi;
-          return {
-            ...p,
-            badge: 'Калибровка ✓',
-            note: `База зафиксирована${sessionE1RM ? ` (1ПМ ≈ ${fmt(sessionE1RM)} кг)` : ''} · закрепление верха диапазона`
-          };
+        if (status === 'skip' || m.rpe === 'skip') {
+          p.wins = 0;
+          return { ...p, badge: 'Пропуск', note: 'Упражнение пропущено — сохраняем текущий план' };
         }
 
         if (isDeload(t)) {
-          return { ...p, fails: 0, badge: '', note: 'Восстановление после Deload · возврат к рабочим весам' };
+          return { ...p, badge: 'После Deload', note: 'Восстановление завершено — возврат к рабочему плану' };
         }
 
-        const droppedW = m.weightBelowPlan;
-        const passedSum = okSets.length >= m.sets && m.actualSum >= m.minPassSum;
-        const topSum = m.sets * hi;
-        const hitTop = okSets.length >= m.sets && m.actualSum >= topSum - (m.sets >= 3 ? 2 : 0);
-
-        // Fatigue protection: if user checked in as 'tired', keep plan without fail strike
-        if (readiness === 'tired' && (m.rpe === 'hard' || !passedSum)) {
-          return { ...p, wins: 0, badge: 'Защита ЦНС', note: 'Усталость ЦНС учтена — план сохранён без отката' };
-        }
-
-        // Two-strike autoregulation for hard (RIR 0-1), weight drop, or missed plan
-        if (m.rpe === 'hard' || droppedW || !passedSum) {
-          p.wins = 0;
-          if (p.fails === 0) {
-            p.fails = 1;
-            return { ...p, badge: 'Повтор (1/2)', note: 'Разовый тяжёлый день (1/2) — повторим план без снижения' };
+        // -----------------------------------------------------------
+        // STAGE 1: BIOLOGICAL CALIBRATION (First Confirmed Session)
+        // -----------------------------------------------------------
+        if (m.isFirstTime) {
+          if (m.compState !== 'full') {
+            return {
+              ...p,
+              calibrated: false,
+              badge: `Недобор (${m.actualSum}/${m.targetSum})`,
+              note: 'Выполни все запланированные подходы и повторения без снижения веса для калибровки'
+            };
           }
-          p.fails = 0;
-          if (p.reps > lo) p.reps--;
-          else if (p.sets > 1) p.sets--;
-          else if (!m.ex.bare && p.w > step) p.w = round2(p.w - step);
-          return { ...p, badge: 'Откат (2/2)', note: 'Два сбоя подряд — мягкое снижение для восстановления ЦНС' };
+
+          p.calibrated = true;
+          const workW = m.ex.kind === 'core' ? 0 : m.confirmedW;
+          const avgReps = Math.round(m.confirmedSum / Math.max(1,m.workSetCount));
+          p.w = workW;
+          p.sets = Math.min(maxSets(m.ex), Math.max(m.sets, m.workSetCount));
+          p.reps = Math.min(hi, Math.max(lo, avgReps));
+
+          if (m.rpe === 'easy' && m.ex.kind !== 'core' && (workW > 0 || m.ex.assisted)) {
+            if (m.ex.assisted) {
+              if (workW > 0) {
+                const nextW = prevAvailableWeight(workW, m.ex);
+                p.w = nextW;
+                p.reps = lo;
+                p.weightStreak = 1;
+                p.progressed = true;
+                return {
+                  ...p,
+                  badge: `Калибр. ▼ −${fmt(round2(workW - nextW))} кг`,
+                  note: `Калибровка (гравитрон, RIR 4+): уменьшаем противовес до ${fmt(nextW)} кг`
+                };
+              }
+              return { ...p, badge: 'Калибровка ✓', note: 'Подтягивания без противовеса зафиксированы' };
+            }
+            const nextW = nextAvailableWeight(workW, m.ex);
+            if(nextW<=workW)return {...p,badge:'Максимум',note:'База сохранена. Более тяжёлой гантели в списке нет.'};
+            const pct = weightJumpPct(workW, nextW);
+            if (isSafeWeightJump(workW, nextW)) {
+              p.w = nextW;
+              p.reps = lo;
+              p.weightStreak = 1;
+              p.progressed = true;
+              return {
+                ...p,
+                badge: `Калибр. ▲ +${fmt(round2(nextW - workW))} кг`,
+                note: `Калибровка (RIR 4+): вывод в рабочую зону гипертрофии (${fmt(nextW)} кг)`
+              };
+            }
+            p.reps = Math.min(hi + (pct > 0.22 ? 3 : 2), avgReps + 1);
+            p.progressed = true;
+            return {
+              ...p,
+              badge: 'Калибр. ▲ +1 повт.',
+              note: `Калибровка: закрепляем объём перед шагом на ${fmt(nextW)} кг (+${Math.round(pct * 100)}%)`
+            };
+          }
+
+          if (m.rpe === 'ok') {
+            p.wins = 1;
+            if (p.reps < hi) {
+              p.reps += 1;
+              p.progressed = true;
+              return { ...p, badge: 'Калибр. ▲ +1 повт.', note: 'Калибровка (RIR 2–3): точное попадание в зону роста, +1 повтор' };
+            }
+            return { ...p, badge: 'Калибровка ✓', note: 'База зафиксирована в верхней точке диапазона' };
+          }
+
+          return { ...p, badge: 'Калибровка ✓', note: 'Тяжело (RIR 0–1): закрепляем рабочий вес и технику без прибавки' };
         }
 
-        // Successful session (RIR 2–3 or RIR 4+)
-        p.fails = 0;
-        if (topW > p.w) p.w = topW;
-        p.wins = (p.wins || 0) + 1;
-
-        // FAST-TRACK HYPERTROPHY JUMP: RIR 4+ means mechanical tension is too low (<5 stimulating reps)
-        if (!m.ex.bare && m.ex.kind !== 'core' && m.rpe === 'easy' && p.w > 0 && step <= p.w * 0.14) {
-          const idealW = sessionE1RM > 0 ? weightFromE1RM(sessionE1RM, lo, nextPhase.targetRir || 2, step) : round2(p.w + step);
-          const maxJump = (avgR >= hi + 2) ? round2(p.w + step * 2) : round2(p.w + step);
-          const nextW = round2(Math.max(p.w + step, Math.min(idealW, maxJump, p.w * 1.12)));
-          p.w = nextW;
-          p.reps = Math.max(lo, Math.min(hi, avgR >= hi ? lo : p.reps));
+        // -----------------------------------------------------------
+        // PARTIAL EXECUTION GUARD (Never progress incomplete sets)
+        // -----------------------------------------------------------
+        if (m.compState !== 'full') {
           p.wins = 0;
+          // Heavy manual weight jump outside target reps/sets -> keep safe previous base without rollback
+          const attemptedHarder = m.ex.assisted ? (m.confirmedW < m.w) : (m.confirmedW > m.w);
+          if (m.weightConsistent && attemptedHarder) {
+            return { ...p, badge: 'База сохранена', note: `Изменённый вес ${fmt(m.confirmedW)} кг не подтверждён по подходам/диапазону — оставляем ${fmt(m.w)} кг` };
+          }
+          if (m.rpe === 'hard' && readiness !== 'tired') {
+            p.pendingWeight = null;
+            p.pendingWeightCount = 0;
+            p.fails = (p.fails || 0) + 1;
+            if (p.fails >= 2) {
+              p.fails = 0;
+              if (p.reps > lo) p.reps -= 1;
+              else if (m.ex.assisted) p.w = nextAvailableWeight(p.w, m.ex);
+              else if (p.w > 0) {
+                const lowered=prevAvailableWeight(p.w,m.ex);
+                if(lowered>=p.w)return {...p,badge:'Минимум',note:'Меньшего веса нет. Пересмотри нагрузку вручную.'};
+                p.w=lowered;
+              }
+              return { ...p, badge: 'Откат нагрузки', note: 'Два тяжёлых занятия подряд → мягкое снижение для восстановления' };
+            }
+            return { ...p, badge: 'Повтор (1/2)', note: 'Тяжёлый день (1/2) — повторяем план без снижения' };
+          }
+          return { ...p, badge: 'Частично · повтор', note: 'План выполнен не полностью — повторяем без прибавки' };
+        }
+
+        // -----------------------------------------------------------
+        // MANUAL WEIGHT UPGRADE ADAPTATION (e.g. 55 kg × 3×8..10 vs 45 kg plan)
+        // -----------------------------------------------------------
+        if (m.isManualStepUp) {
+          const newW = m.confirmedW;
+          const avgReps = Math.min(hi, Math.max(lo, Math.round(m.confirmedSum / Math.max(1,m.workSetCount))));
+          if (m.rpe === 'hard') {
+            p.wins = 0;
+            if (p.pendingWeight === newW) {
+              p.pendingWeight = null;
+              p.pendingWeightCount = 0;
+            }
+            return {
+              ...p,
+              badge: `Подтверди ${fmt(newW)} кг`,
+              note: `${fmt(newW)} кг выполнено тяжело (RIR 0–1) — оставляем базу ${fmt(p.w)} кг, повтори с запасом RIR 2–3`
+            };
+          }
+          if (progressedEarlierThisWeek(m.exId, t)) {
+            return {
+              ...p,
+              badge: 'Подтверди (2/нед)',
+              note: `Прибавка нагрузки уже была в понедельник — подтверди ${fmt(newW)} кг на следующей неделе`
+            };
+          }
+          // Single working set requires confirmation on a subsequent workout (warm-ups excluded via workSetCount)
+          if (m.sets === 1 && m.workSetCount === 1) {
+            const prevCount = p.pendingWeight === newW ? (p.pendingWeightCount || 0) : 0;
+            const nextCount = prevCount + 1;
+            if (nextCount < 2) {
+              p.pendingWeight = newW;
+              p.pendingWeightCount = nextCount;
+              p.wins = 1;
+              return {
+                ...p,
+                badge: `Подтверди ${fmt(newW)} кг (1/2)`,
+                note: `Новый вес ${fmt(newW)} кг выполнен в 1 рабочем подходе (1/2) — повтори его на следующей тренировке для закрепления`
+              };
+            }
+          }
+          p.w = newW;
+          p.reps = avgReps;
+          p.wins = 1;
+          p.fails = 0;
+          p.pendingWeight = null;
+          p.pendingWeightCount = 0;
+          p.weightStreak = 1;
+          p.progressed = true;
           return {
             ...p,
-            badge: `⚡ +${fmt(round2(nextW - topW))} кг`,
-            note: 'RIR 4+ (мало натяжения) → быстрая прибавка веса для роста силы'
+            badge: `Новая база · ${fmt(newW)} кг`,
+            note: avgReps >= hi
+              ? `Повышенный вес ${fmt(newW)} кг принят — закрепляем ${p.sets}×${avgReps} перед следующим шагом`
+              : `Повышенный вес ${fmt(newW)} кг принят как рабочая база (${p.sets}×${avgReps})`
           };
         }
 
-        // Volume landmark ramp (MEV → MAV)
-        if (setWinners.has(idx)) {
-          p.sets++;
-          p.wins = 0;
-          return { ...p, badge: '▲ +1 подх.', note: 'Объём ниже MAV + отличное восстановление → +1 рабочий подход' };
+        // User returned to the planned base weight instead of repeating pendingWeight -> reset pending confirmation
+        if (p.pendingWeight !== null) {
+          p.pendingWeight = null;
+          p.pendingWeightCount = 0;
         }
 
-        // Double progression at top of rep range (RIR 2–3)
-        if (hitTop && p.w > 0 && !m.ex.bare && m.ex.kind !== 'core') {
-          if (step <= p.w * 0.12) {
-            p.w = round2(p.w + step);
+        // -----------------------------------------------------------
+        // TWO-STRIKE AUTOREGULATION ON RIR 0-1 (HARD)
+        // -----------------------------------------------------------
+        if (m.rpe === 'hard') {
+          p.wins = 0;
+          if (readiness === 'tired') {
+            return { ...p, badge: 'Защита ЦНС', note: 'Усталость ЦНС учтена — сохраняем план без отката' };
+          }
+          p.fails = (p.fails || 0) + 1;
+          if (p.fails >= 2) {
+            p.fails = 0;
+            if (p.reps > lo) p.reps -= 1;
+            else if (m.ex.assisted) p.w = nextAvailableWeight(p.w, m.ex);
+            else if (p.w > 0) {
+                const lowered=prevAvailableWeight(p.w,m.ex);
+                if(lowered>=p.w)return {...p,badge:'Минимум',note:'Меньшего веса нет. Пересмотри нагрузку вручную.'};
+                p.w=lowered;
+              }
+            return { ...p, badge: 'Откат нагрузки', note: 'Два тяжёлых занятия подряд → мягкое снижение для восстановления' };
+          }
+          return { ...p, badge: 'Повтор (1/2)', note: 'Разовый тяжёлый день (1/2) — повторим план без снижения' };
+        }
+
+        const setsComplete = m.completedSets.length >= m.sets;
+        const setsBalanced = m.setsBalanced;
+        const workSum = m.confirmedSum;
+        const hitTop = setsComplete && setsBalanced && workSum >= m.sets * hi - (m.sets >= 3 ? 1 : 0);
+
+        // -----------------------------------------------------------
+        // WEEKLY FREQUENCY GUARD (Mon + Thu shared exercises)
+        // -----------------------------------------------------------
+        p.fails = 0;
+        // Promote base weight only if ALL planned sets were confirmed at a harder load
+        if (m.ex.kind !== 'core') {
+          if (m.ex.assisted && m.confirmedW < p.w) p.w = m.confirmedW;
+          else if (!m.ex.assisted && m.confirmedW > p.w) p.w = m.confirmedW;
+        }
+
+        if (progressedEarlierThisWeek(m.exId, t)) {
+          return { ...p, badge: 'Закрепление (2/нед)', note: 'Прибавка уже была в понедельник — закрепляем результат в четверг' };
+        }
+
+        p.wins = (p.wins || 0) + 1;
+
+        // 1. Volume progression (+1 set winner from pickSetWinners)
+        if (setWinners.has(idx)) {
+          p.sets = Math.min(maxSets(m.ex), p.sets + 1);
+          p.wins = 0;
+          p.progressed = true;
+          return { ...p, badge: '▲ +1 подх.', note: 'Два уверенных выполнения → +1 рабочий подход к объёму' };
+        }
+
+        // 1b. Transition from bodyweight (0 kg) to added load on non-core, non-assisted exercises (e.g. Squats)
+        if (m.ex.bare && !m.ex.assisted && m.ex.kind !== 'core' && p.w === 0 && hitTop) {
+          const startLoad = snapWeight(5, m.ex, 'up');
+          p.w = startLoad;
+          p.reps = lo;
+          p.wins = 0;
+          p.weightStreak = 1;
+          p.progressed = true;
+          return {
+            ...p,
+            badge: `▲ +${fmt(startLoad)} кг (отягощ.)`,
+            note: `Верх диапазона со своим весом закрыт → добавляем ${fmt(startLoad)} кг отягощения`
+          };
+        }
+        // 2. Weight progression at top of rep range (or confirmed RIR 4+ when strength outpaces schedule)
+        const minEasyReps = m.ex.kind === 'iso' ? Math.min(hi, lo + 2) : Math.min(hi, lo + 1);
+        const fastEasyCatchup = m.rpe === 'easy' && setsComplete && setsBalanced &&
+          ((workSum >= m.sets * minEasyReps) || (p.wins >= 2 && workSum >= m.sets * p.reps)) &&
+          (p.weightStreak || 0) < 4;
+
+        if (m.ex.assisted && p.w > 0 && (hitTop || fastEasyCatchup)) {
+          const prevW = p.w;
+          const nextW = prevAvailableWeight(prevW, m.ex);
+          p.w = nextW;
+          p.reps = lo;
+          p.wins = 0;
+          p.weightStreak = hitTop ? 0 : (p.weightStreak || 0) + 1;
+          p.progressed = true;
+          return {
+            ...p,
+            badge: `▼ −${fmt(round2(prevW - nextW))} кг`,
+            note: nextW === 0
+              ? 'Противовес снят (0 кг) — переход на полноценные подтягивания'
+              : `Противовес снижен до ${fmt(nextW)} кг (увеличение нагрузки)`
+          };
+        }
+
+        if (m.ex.kind !== 'core' && !m.ex.assisted && p.w > 0 && (hitTop || fastEasyCatchup)) {
+          const prevW = p.w;
+          const nextW = nextAvailableWeight(prevW, m.ex);
+          if(nextW<=prevW)return {...p,badge:'Максимум',note:'Более тяжёлой гантели в списке нет. Проверь оборудование.'};
+          const pct = weightJumpPct(prevW, nextW);
+
+          if (isSafeWeightJump(prevW, nextW)) {
+            p.w = nextW;
             p.reps = lo;
             p.wins = 0;
-            return { ...p, badge: `▲ +${fmt(step)} кг`, note: `Верх диапазона (1ПМ ≈ ${fmt(sessionE1RM)} кг) → +шаг веса` };
-          }
-          if (p.reps < hi + 2) {
-            p.reps++;
-            return { ...p, badge: '▲ +1 повт.', note: 'Крупный шаг снаряда (>12%) → +1 повтор до перехода' };
+            p.weightStreak = hitTop ? 0 : (p.weightStreak || 0) + 1;
+            p.progressed = true;
+            return {
+              ...p,
+              badge: `▲ +${fmt(round2(nextW - prevW))} кг`,
+              note: hitTop
+                ? `Верх диапазона закрыт → шаг до доступных ${fmt(nextW)} кг`
+                : `Запас RIR 4+ закреплён → шаг до ${fmt(nextW)} кг`
+            };
+          } else if (hitTop && pct > 0.125) {
+            // Large relative jump (e.g., small dumbbells 6 → 7 kg): build extra reps & confirm readiness
+            const extHi = hi + (pct > 0.22 ? 3 : 2);
+            const hitExtTop = setsComplete && setsBalanced && workSum >= m.sets * extHi - (m.sets >= 3 ? 2 : 0);
+            if (hitExtTop && (m.rpe === 'easy' || (m.rpe === 'ok' && p.wins >= 2))) {
+              p.w = nextW;
+              p.reps = lo;
+              p.wins = 0;
+              p.weightStreak = 0;
+              p.progressed = true;
+              return {
+                ...p,
+                badge: `▲ +${fmt(round2(nextW - prevW))} кг`,
+                note: `Объём ${extHi} повт. подтверждён → переход на ${fmt(nextW)} кг (+${Math.round(pct * 100)}%)`
+              };
+            }
+            if (p.reps < extHi) {
+              p.reps++;
+              p.progressed = true;
+              return {
+                ...p,
+                badge: '▲ +1 повт.',
+                note: `Следующий снаряд (${fmt(nextW)} кг, +${Math.round(pct * 100)}%) велик → набор до ${extHi} повт.`
+              };
+            }
+            return {
+              ...p,
+              badge: 'Подтвержд. шага',
+              note: `Закрепи ${extHi} повт. (1/2) перед переходом на ${fmt(nextW)} кг (+${Math.round(pct * 100)}%)`
+            };
           }
         }
 
+        // 3. Rep progression within target range (consolidates connective tissue between weight jumps)
         if (p.reps < hi) {
           p.reps++;
-          return { ...p, badge: '▲ +1 повт.', note: 'Стимулирующий объём закрыт (RIR 2–3) → +1 повтор к цели' };
+          if (p.reps >= Math.min(hi, lo + 2)) p.weightStreak = 0;
+          p.progressed = true;
+          return {
+            ...p,
+            badge: '▲ +1 повт.',
+            note: (p.weightStreak || 0) >= 3
+              ? 'Закрепляем связки после серии прибавок веса → +1 повтор'
+              : 'План полностью закрыт → +1 повтор к цели'
+          };
         }
 
-        return { ...p, badge: 'Закрепление', note: 'Верх диапазона · закрепи вес перед следующей прибавкой' };
+        p.weightStreak = 0;
+        return { ...p, badge: 'Закрепление', note: 'Верх диапазона · закрепи вес перед следующим шагом' };
       });
     }
 
@@ -1854,29 +2493,33 @@
       oldHist.forEach((h, t) => {
         const turn = typeof h.turn === 'number' ? h.turn : t;
         const readiness = h.readiness || 'normal';
-        const pMap = dayPeakBonusMap(turn, false);
+        const saved = Object.fromEntries((h.rows || []).map(r => [r.slot,r.exId]));
+        const pMap = dayPeakBonusMap(turn, false, saved);
+        const caps = daySetCaps(turn, false, saved);
         const modelRows = (h.rows || []).map(r => {
           const ex = getEx(r.exId);
           const b = basePlan(r.exId);
           const isFirstTime = !b.calibrated;
           const p = wavePlan(b, ex, turn, !!pMap[r.slot], readiness);
+          if (caps[r.slot] !== undefined && p.sets > caps[r.slot]) {
+            p.sets = caps[r.slot];
+            p.isPeakBonus = false;
+          }
           const completedSets = (r.actual || [])
             .map(([w, rp]) => [pNum(w), pNum(rp, true)])
             .filter(([w, rp]) => validW(w, ex) && rp > 0);
-          const actualSum = completedSets.reduce((s, [, rp]) => s + rp, 0);
-          const targetSum = p.sets * p.reps;
-          const minPassSum = targetSum - (p.sets >= 3 ? 2 : 0);
-          const checkedWeights = completedSets.map(([w]) => w);
-          const minCheckedW = checkedWeights.length ? Math.min(...checkedWeights) : null;
-          const maxCheckedW = checkedWeights.length ? Math.max(...checkedWeights) : null;
-          const displayW = (isFirstTime && maxCheckedW !== null) ? maxCheckedW : p.w;
-          const weightBelowPlan = !isFirstTime && !isDeload(turn) && !ex.bare && minCheckedW !== null && minCheckedW < p.w;
+          const metrics = evalSetsMetrics(completedSets, p, ex, isFirstTime, turn);
+          let compState = 'pending';
+          if (r.rpe === 'skip') compState = 'skip';
+          else if (completedSets.length > 0) {
+            const isRegularFull = metrics.setsBalanced && metrics.weightConsistent && metrics.confirmedSum >= metrics.minPassSum && !metrics.weightBelowPlan;
+            compState = (isRegularFull || metrics.isManualStepUp) ? 'full' : 'partial';
+          }
 
           return {
             slot: r.slot, exId: r.exId, ex, base: b, ...p,
-            isFirstTime, displayW, weightBelowPlan, minCheckedW, maxCheckedW,
-            rpe: r.rpe || '', actual: completedSets, completedSets,
-            targetSum, minPassSum, actualSum
+            isFirstTime, ...metrics,
+            displayW: r.w ?? completedSets[0]?.[0] ?? p.w, rpe: r.rpe || '', actual: completedSets, completedSets, compState
           };
         });
 
@@ -1902,49 +2545,72 @@
     /* =========================================================
        6. TAB 1: WORKOUT RENDERING & INTERACTIONS
        ========================================================= */
-    function setReadiness(level) {
-      db.draftMeta = { ...(db.draftMeta || {}), readiness: level };
-      // Adjust unchecked sets smoothly when switching readiness
-      const t = curTurn();
-      const pMap = dayPeakBonusMap(t, true);
-      SLOTS[t % 2].forEach(sObj => {
-        const d = db.draft[sObj.s];
-        if (!d) return;
-        const anyChecked = d.checked && Object.values(d.checked).some(Boolean);
-        if (!anyChecked) {
-          const ex = getEx(d.exId);
-          const p = wavePlan(basePlan(d.exId), ex, t, !!pMap[sObj.s], level);
-          d.sets = Array.from({ length: p.sets }, () => [String(p.w), String(p.reps)]);
-        }
-      });
-      tgHaptic('select');
-      saveDB();
-      renderWorkout();
-    }
-
-    function renderCalibrationHero(live) {
-      const box = document.getElementById('calibrationHero');
+    function renderMedPauseBanner(live) {
+      const box = document.getElementById('medPauseBanner');
       if (!box) return;
-      const cal = getCalibrationStats();
-      if (!live || cal.complete) {
+      if (!live || !db.medPause) {
         box.innerHTML = '';
         return;
       }
-      const pct = Math.round((cal.done / Math.max(1, cal.total)) * 100);
       box.innerHTML =
-        `<div class="cal-hero">` +
-          `<div class="row">` +
-            `<div><span class="kicker" style="margin:0;">БИОЛОГИЧЕСКАЯ КАЛИБРОВКА · ЭТАП 1</span>` +
-              `<h3 class="mt-1">Поиск твоих рабочих 1ПМ и RIR</h3></div>` +
-            `<span class="pill pill-accent tnum">${cal.done} / ${cal.total} упр.</span>` +
-          `</div>` +
-          `<div class="bar-bg mt-2"><div class="bar-fg" style="width:${pct}%"></div></div>` +
-          `<div class="cal-steps">` +
-            `<div class="cal-step"><b>1. Вес и повт.</b>Выбери комфортный вес без нарушения техники</div>` +
-            `<div class="cal-step"><b>2. Оценка RIR</b>Укажи запас — тренер рассчитает твой 1ПМ</div>` +
-            `<div class="cal-step"><b>3. Быстрый старт</b>При RIR 4+ вес сразу прыгнет в зону роста</div>` +
-          `</div>` +
+        `<div class="med-banner">` +
+          `<span class="kicker" style="color:var(--coral);">МЕДИЦИНСКАЯ ПАУЗА</span>` +
+          `<h3>Тренировки приостановлены после симптомов</h3>` +
+          `<p class="muted mt-1" style="font-size:13px;">Автоматическое повышение нагрузки заблокировано. При тошноте, головокружении, боли в груди или предобморочном состоянии обсуди симптомы с врачом до возвращения к нагрузкам.</p>` +
+          `<button class="btn-accent btn-block btn-sm mt-2" onclick="resumeAfterMed()">Возобновить после допуска врача</button>` +
         `</div>`;
+    }
+
+    function stopForSymptoms() {
+      if (viewTurn !== curTurn() || db.medPause) return;
+      confirmModal(
+        'Остановить тренировку по самочувствию?',
+        'Таймер остановится, текущая тренировка запишется со статусом «Симптомы», прогрессия будет заблокирована, и включится пауза до твоего подтверждения.',
+        'Остановить занятие',
+        () => {
+          stopTimer();
+          const t = curTurn();
+          db.draft = {}; db.draftMeta = {readiness:'normal'};
+          const daySlots = SLOTS[t % 2];
+          const models = daySlots.map(s => slotModel(s, t));
+          const nexts = computeNext(models, t, 'stop', getReadiness());
+          db.history.push({
+            date: ruDate(),
+            turn: t,
+            status: 'stop',
+            readiness: getReadiness(),
+            rows: models.map((m, i) => ({
+              slot: m.slot, exId: m.exId, sets: m.sets, reps: m.reps, w: m.displayW,
+              actual: m.completedSets, rpe: m.rpe || 'skip', next: nexts[i]
+            }))
+          });
+          db.draft = {};
+          db.medPause = true;
+          viewTurn = curTurn();
+          openSlot = null;
+          tgHaptic('warn');
+          saveDB();
+          renderAll();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          toast('Занятие остановлено · береги себя');
+        }
+      );
+    }
+
+    function resumeAfterMed() {
+      confirmModal(
+        'Возобновить тренировки?',
+        'Подтверждаешь, что симптомы обсуждены с врачом и разрешено вернуться к занятиям? Нагрузки останутся без повышения.',
+        'Возобновить',
+        () => {
+          db.medPause = false;
+          tgHaptic('success');
+          saveDB();
+          renderWorkout();
+          toast('Тренировки возобновлены');
+        },
+        true
+      );
     }
 
     function renderWorkout() {
@@ -1962,16 +2628,16 @@
 
       document.getElementById('phaseBanner').innerHTML =
         `<div class="row"><strong style="color:${phase.deload ? 'var(--deload)' : 'var(--accent)'};">Цель фазы: ${phase.rir}</strong>` +
-        `<span class="pill ${phase.deload ? 'pill-deload' : 'pill-accent'}">${phase.peak ? 'ПИК +1 ПОДХ.' : phase.name}</span></div>` +
+        `<span class="pill ${phase.deload ? 'pill-deload' : 'pill-accent'}">${phase.name}</span></div>` +
         `<div class="muted mt-1" style="font-size:12px;">${phase.desc}</div>`;
 
       // Readiness Check-in (Live Only)
       const rWrap = document.getElementById('readinessWrap');
-      if (live && !phase.deload) {
+      if (live && !phase.deload && !db.medPause) {
         const curR = getReadiness();
         rWrap.style.display = 'block';
         const hints = {
-          peak: 'Разрешён ускоренный рост объёма',
+          peak: 'Хорошее восстановление · плановый рост',
           normal: 'Обычный режим гипертрофии',
           tired: '−1 подход на тяжёлых упр., без откатов'
         };
@@ -1987,7 +2653,8 @@
         rWrap.style.display = 'none';
       }
 
-      renderCalibrationHero(live);
+      renderMedPauseBanner(live);
+      renderCalibrationHero(live && !db.medPause);
 
       // 8-Week Wave Strip
       const heights = [45, 72, 100, 26];
@@ -2015,14 +2682,24 @@
       }).join('');
 
       document.getElementById('btnReturnLive').style.display = live ? 'none' : 'inline-flex';
-      document.getElementById('finishBox').style.display = live ? 'block' : 'none';
+      document.getElementById('finishBox').style.display = (live && !db.medPause) ? 'block' : 'none';
       document.getElementById('finishErr').textContent = '';
 
       const wrap = document.getElementById('exCardsWrap');
 
+      if (live && db.medPause) {
+        document.getElementById('wkProgressPill').textContent = 'Пауза';
+        document.getElementById('wkBar').style.width = '0%';
+        document.getElementById('wkSubStats').textContent = 'Занятия приостановлены';
+        document.getElementById('wkNotice').textContent = 'Симптомы';
+        wrap.innerHTML = '';
+        return;
+      }
+
       if (past) {
         const h = db.history[t];
-        document.getElementById('wkProgressPill').textContent = h.status === 'skip' ? 'Пропуск' : 'Завершено';
+        const stMap = { skip: 'Пропуск', stop: 'Симптомы', ok: 'Завершено' };
+        document.getElementById('wkProgressPill').textContent = stMap[h.status] || 'Завершено';
         document.getElementById('wkBar').style.width = '100%';
         document.getElementById('wkBar').className = 'bar-fg' + (phase.deload ? ' deload' : '');
         document.getElementById('wkSubStats').textContent = `Дата: ${h.date}`;
@@ -2063,22 +2740,40 @@
     function renderExCardHTML(m, idx, live) {
       const isOpen = openSlot === m.slot;
       const wLabel = m.ex.bare && m.displayW === 0 ? 'свой вес' : `${fmt(m.displayW)} кг`;
-      const sumOk = m.actualSum >= m.minPassSum && m.completedSets.length >= m.sets;
-      const sumColor = m.weightBelowPlan ? 'var(--amber)' : sumOk ? 'var(--accent)' : 'var(--text-muted)';
+      const isPartialDone = m.isDone && m.compState === 'partial';
+      const isFullDone = m.isDone && (m.compState === 'full' || m.compState === 'skip');
+      const sumOk = m.compState === 'full';
+      const sumColor = (m.weightBelowPlan || m.compState === 'partial') ? 'var(--amber)' : sumOk ? 'var(--accent)' : 'var(--text-muted)';
+
+      const sumLineHTML = m.isManualStepUp
+        ? `Повышение базы: <strong>${fmt(m.confirmedW)} кг · ${m.workSetCount}×${Math.round(m.confirmedSum / Math.max(1, m.workSetCount))}</strong> (диапазон ${m.ex.range[0]}–${m.ex.range[1]}) ✓`
+        : `Сумма: <strong>${m.actualSum} / ${m.targetSum}</strong> повт.${sumOk ? ' ✓' : ''}` +
+          (m.compState === 'partial' && m.completedSets.length < m.sets ? ` · подх. ${m.completedSets.length}/${m.sets} (без прибавки)` : '') +
+          (m.compState === 'partial' && m.completedSets.length >= m.sets && !m.weightConsistent ? ` · разные веса (без прибавки)` : '') +
+          (m.compState === 'partial' && m.completedSets.length >= m.sets && !m.setsBalanced && m.actualSum >= m.minPassSum ? ` · неровные повт. (без прибавки)` : '') +
+          (m.compState === 'partial' && m.weightConsistent && m.confirmedW > m.w ? ` · ниже диапазона ${m.ex.range[0]}–${m.ex.range[1]} (база сохранится)` : '') +
+          (m.weightBelowPlan ? ` · вес ниже плана (${fmt(m.minCheckedW)} < ${fmt(m.w)} кг)` : '');
+
+      let pillHTML = '';
+      if (live && isPartialDone) {
+        pillHTML = `<span class="pill pill-amber">Частично ${m.completedSets.length}/${m.sets}</span>`;
+      } else if (m.badge) {
+        const cls = (m.badge === 'DELOAD' || m.badge.includes('ЦНС')) ? 'pill-deload'
+          : (m.badge.includes('Откат') || m.badge.includes('симпт')) ? 'pill-coral'
+          : m.badge.includes('Частично') ? 'pill-amber' : 'pill-accent';
+        pillHTML = `<span class="pill ${cls}">${esc(m.badge)}</span>`;
+      }
 
       const headerHTML =
         `<div class="ex-head" onclick="toggleCard('${m.slot}')">` +
-          `<div class="ex-idx">${m.isDone ? '✓' : idx + 1}</div>` +
+          `<div class="ex-idx">${isFullDone ? '✓' : isPartialDone ? '!' : idx + 1}</div>` +
           `<div style="flex:1; min-width:0;">` +
-            `<div class="row"><span class="muted" style="font-size:11.5px; font-weight:700;">${esc(m.ex.muscle)}${!m.ex.bare && m.liveE1RM > 0 ? ` · 1ПМ ≈ ${fmt(m.liveE1RM)} кг` : ''}</span>` +
-              `${m.badge ? `<span class="pill ${m.badge === 'DELOAD' || m.badge.includes('ЦНС') ? 'pill-deload' : m.badge.includes('Откат') ? 'pill-coral' : 'pill-accent'}">${esc(m.badge)}</span>` : ''}</div>` +
+            `<div class="row"><span class="muted" style="font-size:11.5px; font-weight:700;">${esc(getSubMuscle(m.ex))}${!m.ex.bare && m.liveE1RM > 0 ? ` · 1ПМ ≈ ${fmt(m.liveE1RM)} кг` : ''}</span>` +
+              `${pillHTML}</div>` +
             `<h3 style="margin-top:2px;">${esc(m.ex.name)}</h3>` +
             `<div class="tnum mt-1" style="font-size:13.5px; font-weight:700; color:var(--accent);" id="plan-${m.slot}">${m.sets} × ${m.reps} · ${wLabel}</div>` +
             (live
-              ? `<div class="tnum mt-1" style="font-size:12.5px; color:${sumColor};" id="sum-${m.slot}">` +
-                `Сумма: <strong>${m.actualSum} / ${m.targetSum}</strong> повт.${sumOk ? ' ✓' : ''}` +
-                (m.weightBelowPlan ? ` · вес ниже плана (${fmt(m.minCheckedW)} < ${fmt(m.w)} кг)` : '') +
-                `</div>`
+              ? `<div class="tnum mt-1" style="font-size:12.5px; color:${sumColor};" id="sum-${m.slot}">${sumLineHTML}</div>`
               : `<div class="muted mt-1" style="font-size:12px;">${esc(m.note)}</div>`) +
           `</div>` +
           `<span class="muted" style="font-size:13px; padding-top:2px;">${isOpen ? '▲' : '▼'}</span>` +
@@ -2086,14 +2781,15 @@
 
       let bodyHTML = '';
       if (live) {
+        const step = getStepForEx(m.ex);
         const rowsHTML = m.draftSets.map((pair, rIdx) => {
           const chk = !!m.checked[rIdx];
           return `<div class="set-line ${chk ? 'checked' : ''}">` +
             `<span class="set-num">${rIdx + 1}</span>` +
             `<div class="stepper">` +
-              `<button type="button" onclick="stepVal('${m.slot}',${rIdx},0,-${m.ex.step})">−</button>` +
+              `<button type="button" onclick="stepVal('${m.slot}',${rIdx},0,-${step})">−</button>` +
               `<input class="tnum" inputmode="decimal" value="${esc(pair[0])}" placeholder="кг" oninput="editVal('${m.slot}',${rIdx},0,this.value)" />` +
-              `<button type="button" onclick="stepVal('${m.slot}',${rIdx},0,${m.ex.step})">+</button>` +
+              `<button type="button" onclick="stepVal('${m.slot}',${rIdx},0,${step})">+</button>` +
             `</div>` +
             `<div class="stepper">` +
               `<button type="button" onclick="stepVal('${m.slot}',${rIdx},1,-1)">−</button>` +
@@ -2101,7 +2797,8 @@
               `<button type="button" onclick="stepVal('${m.slot}',${rIdx},1,1)">+</button>` +
             `</div>` +
             `<button type="button" class="check-circle" onclick="toggleSetCheck('${m.slot}',${rIdx})">✓</button>` +
-          `</div>`;
+          `</div>` +
+          `<label class="muted" style="display:flex;align-items:center;gap:6px;margin:2px 0 7px;font-size:12px"><input style="width:auto" type="checkbox" ${pair[2]===true?'checked':''} onchange="markWarm('${m.slot}',${rIdx},this.checked)">Разминка · не учитывать в плане</label>`;
         }).join('');
 
         const rpeBtns = [
@@ -2116,12 +2813,23 @@
         const pct1RM = (!m.ex.bare && m.liveE1RM > 0 && m.displayW > 0) ? Math.round((m.displayW / m.liveE1RM) * 100) : 0;
         const bioCls = m.isFirstTime ? 'cal' : (isDeload(curTurn()) || m.cnsTrim ? 'deload' : '');
 
+        // Last 3 workouts history for this specific exercise
+        const prevHist = getExHistory(m.exId, 3);
+        const prevHTML = prevHist.length
+          ? `<div class="ex-prev-box tnum"><div class="muted" style="font-size:11px; font-weight:700; margin-bottom:3px;">ПРОШЛЫЕ РЕЗУЛЬТАТЫ</div>` +
+            prevHist.map(h => {
+              const sTxt = h.actual.map(([w, rp]) => `${m.ex.bare && w === 0 ? 'б/в' : fmt(w)}×${rp}`).join(' / ');
+              return `<div class="ex-prev-row"><span class="muted">${h.date} (Н${weekOf(h.turn)})</span><strong>${sTxt}</strong></div>`;
+            }).join('') + `</div>`
+          : '';
+
         bodyHTML =
           `<div class="ex-body">` +
             `<div class="coach-bio ${bioCls}">` +
               `<strong>Био-тренер:</strong> ${esc(m.note)}` +
-              (pct1RM ? `<div class="muted tnum mt-1" style="font-size:11.5px;">Интенсивность: ~${pct1RM}% от 1ПМ · Целевой диапазон: ${m.ex.range[0]}–${m.ex.range[1]} повт.</div>` : '') +
+              (pct1RM ? `<div class="muted tnum mt-1" style="font-size:11.5px;">Интенсивность: ~${pct1RM}% от 1ПМ · Диапазон: ${m.ex.range[0]}–${m.ex.range[1]} повт.</div>` : '') +
             `</div>` +
+            prevHTML +
             `<div class="ex-tools">` +
               (m.slotObj.alt ? `<button type="button" onclick="swapExercise('${m.slot}')">↻ Замена</button>` : '') +
               (!m.ex.bare ? `<button type="button" onclick="openPlateModal(${m.displayW || m.w || 20}, '${esc(m.ex.name)}', ${isBarbellEx(m.ex)})">⚖ Блины / Разминка</button>` : '') +
@@ -2147,218 +2855,310 @@
           `</div>`;
       }
 
-      return `<div class="ex-card ${m.isDone ? 'is-done' : ''} ${isOpen ? 'open' : ''}" id="card-${m.slot}">${headerHTML}${bodyHTML}</div>`;
+      const cardCls = isFullDone ? 'is-done' : isPartialDone ? 'is-partial' : '';
+      return `<div class="ex-card ${cardCls} ${isOpen ? 'open' : ''}" id="card-${m.slot}">${headerHTML}${bodyHTML}</div>`;
+    }
+
+    function setReadiness(val) {
+      db.draftMeta = db.draftMeta || { readiness: 'normal' };
+      db.draftMeta.readiness = val;
+      const t = curTurn();
+      const pMap = dayPeakBonusMap(t, true);
+      const caps = daySetCaps(t, true);
+      SLOTS[t % 2].forEach(sObj => {
+        const d = db.draft[sObj.s];
+        if (!d) return;
+        const hasChecked = d.checked && Object.values(d.checked).some(Boolean);
+        if (hasChecked) return;
+        const ex = getEx(d.exId);
+        const p = wavePlan(basePlan(d.exId), ex, t, !!pMap[sObj.s], val);
+        const cappedSets = caps[sObj.s] !== undefined ? Math.min(p.sets, caps[sObj.s]) : p.sets;
+        d.sets = Array.from({ length: cappedSets }, () => [String(p.w), String(p.reps)]);
+      });
+      tgHaptic('select');
+      saveDB();
+      renderWorkout();
+    }
+
+    function renderCalibrationHero(live) {
+      const box = document.getElementById('calibrationHero');
+      if (!box) return;
+      const cal = getCalibrationStats();
+      if (!live || cal.complete) {
+        box.innerHTML = '';
+        return;
+      }
+      const pct = Math.round((cal.done / Math.max(1, cal.total)) * 100);
+      box.innerHTML =
+        `<div class="cal-hero">` +
+          `<div class="row">` +
+            `<div><span class="kicker" style="margin:0;">БИОЛОГИЧЕСКАЯ КАЛИБРОВКА · ЭТАП 1</span>` +
+              `<h3 class="mt-1">Поиск твоих рабочих 1ПМ и RIR</h3></div>` +
+            `<span class="pill pill-accent tnum">${cal.done} / ${cal.total} упр.</span>` +
+          `</div>` +
+          `<div class="bar-bg mt-2"><div class="bar-fg" style="width:${pct}%"></div></div>` +
+          `<div class="cal-steps">` +
+            `<div class="cal-step"><b>1. Вес и повт.</b>Выбери комфортный вес без нарушения техники</div>` +
+            `<div class="cal-step"><b>2. Оценка RIR</b>Укажи запас — тренер рассчитает твой 1ПМ</div>` +
+            `<div class="cal-step"><b>3. Быстрый старт</b>При RIR 4+ вес сразу прыгнет в зону роста</div>` +
+          `</div>` +
+        `</div>`;
     }
 
     function updateLiveForecast(models) {
       const box = document.getElementById('forecastSummary');
+      if (!box) return;
       const filled = models.filter(m => m.isDone && m.rpe !== 'skip');
       if (!filled.length) {
-        box.textContent = 'Заполни упражнения — здесь появится прогноз прогрессии на следующую неделю.';
+        box.innerHTML = 'Заполни упражнения и выбери оценку RIR — здесь появится прогноз на следующую неделю.';
         return;
       }
-      const nexts = computeNext(models, curTurn(), 'ok', getReadiness());
+      const t = curTurn();
+      const nexts = computeNext(models, t, 'ok', getReadiness());
       box.innerHTML = models.map((m, i) => {
         if (!m.isDone || m.rpe === 'skip') return '';
         const nx = nexts[i];
-        const wStr = m.ex.bare && nx.w === 0 ? 'свой вес' : `${fmt(nx.w)} кг`;
-        return `<div class="row" style="padding:5px 0; border-bottom:1px solid var(--border); font-size:12.5px;">` +
-          `<span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(m.ex.name)}</span>` +
-          `<strong class="tnum" style="color:var(--accent); white-space:nowrap;">${nx.sets}×${nx.reps} · ${wStr}${nx.badge ? ` (${esc(nx.badge)})` : ''}</strong></div>`;
+        const wTxt = m.ex.bare && nx.w === 0 ? 'свой вес' : `${fmt(nx.w)} кг`;
+        const bCls = nx.badge.includes('Частично') ? 'pill-amber' : nx.badge.includes('Откат') ? 'pill-coral' : 'pill-accent';
+        return `<div class="row tnum" style="padding:5px 0; border-bottom:1px solid var(--border); font-size:12.5px;">` +
+          `<div style="min-width:0; flex:1;"><strong>${esc(m.ex.name)}</strong>` +
+            `<div class="muted" style="font-size:11.5px;">${nx.sets} × ${nx.reps} · ${wTxt} · ${esc(nx.note)}</div></div>` +
+          `${nx.badge ? `<span class="pill ${bCls}">${esc(nx.badge)}</span>` : ''}` +
+        `</div>`;
       }).join('');
     }
 
-    function toggleCard(slot) {
-      tgHaptic('select');
-      openSlot = openSlot === slot ? null : slot;
-      renderWorkout();
-    }
-
     function goTurn(t) {
-      tgHaptic('select');
       viewTurn = Math.max(0, t);
       openSlot = null;
-      renderWorkout();
-    }
-
-    function getSlotObj(slot) {
-      return SLOTS[curTurn() % 2].find(x => x.s === slot);
-    }
-
-    function stepVal(slot, idx, col, delta) {
-      const sObj = getSlotObj(slot);
-      if (!sObj) return;
-      const d = ensureDraft(sObj);
-      const cur = pNum(d.sets[idx][col], col === 1) ?? 0;
-      const minV = col === 1 ? 1 : 0;
-      const nextV = Math.max(minV, round2(cur + delta));
-      d.sets[idx][col] = String(nextV);
       tgHaptic('select');
-      saveDB();
       renderWorkout();
     }
 
-    // Live edit without re-rendering input DOM (prevents mobile keyboard jump)
-    function editVal(slot, idx, col, val) {
-      const sObj = getSlotObj(slot);
-      if (!sObj) return;
-      const d = ensureDraft(sObj);
-      d.sets[idx][col] = val;
-      saveDB();
-
-      const m = slotModel(sObj, curTurn());
-      const wLabel = m.ex.bare && m.displayW === 0 ? 'свой вес' : `${fmt(m.displayW)} кг`;
-      const planEl = document.getElementById('plan-' + slot);
-      if (planEl) planEl.textContent = `${m.sets} × ${m.reps} · ${wLabel}`;
-
-      const sumEl = document.getElementById('sum-' + slot);
-      if (sumEl) {
-        const sumOk = m.actualSum >= m.minPassSum && m.completedSets.length >= m.sets;
-        sumEl.style.color = m.weightBelowPlan ? 'var(--amber)' : sumOk ? 'var(--accent)' : 'var(--text-muted)';
-        sumEl.innerHTML = `Сумма: <strong>${m.actualSum} / ${m.targetSum}</strong> повт.${sumOk ? ' ✓' : ''}` +
-          (m.weightBelowPlan ? ` · вес ниже плана (${fmt(m.minCheckedW)} < ${fmt(m.w)} кг)` : '');
+    function toggleCard(slot) {
+      openSlot = openSlot === slot ? null : slot;
+      tgHaptic('select');
+      renderWorkout();
+      if (openSlot) {
+        const el = document.getElementById('card-' + slot);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
+    }
 
-      const models = SLOTS[curTurn() % 2].map(s => slotModel(s, curTurn()));
+    // Lightweight update when typing in inputs so keyboard focus is preserved
+    function updateCardLiveUI(slot) {
+      const t = curTurn();
+      const daySlots = SLOTS[t % 2];
+      const models = daySlots.map(s => slotModel(s, t));
+      const m = models.find(x => x.slot === slot);
+      if (m) {
+        const planEl = document.getElementById('plan-' + slot);
+        const sumEl = document.getElementById('sum-' + slot);
+        const wLabel = m.ex.bare && m.displayW === 0 ? 'свой вес' : `${fmt(m.displayW)} кг`;
+        if (planEl) planEl.textContent = `${m.sets} × ${m.reps} · ${wLabel}`;
+        if (sumEl) {
+          const sumOk = m.compState === 'full';
+          sumEl.style.color = (m.weightBelowPlan || m.compState === 'partial') ? 'var(--amber)' : sumOk ? 'var(--accent)' : 'var(--text-muted)';
+          sumEl.innerHTML = m.isManualStepUp
+            ? `Повышение базы: <strong>${fmt(m.confirmedW)} кг · ${m.workSetCount}×${Math.round(m.confirmedSum / Math.max(1, m.workSetCount))}</strong> (диапазон ${m.ex.range[0]}–${m.ex.range[1]}) ✓`
+            : `Сумма: <strong>${m.actualSum} / ${m.targetSum}</strong> повт.${sumOk ? ' ✓' : ''}` +
+              (m.compState === 'partial' && m.completedSets.length < m.sets ? ` · подх. ${m.completedSets.length}/${m.sets} (без прибавки)` : '') +
+              (m.compState === 'partial' && m.completedSets.length >= m.sets && !m.weightConsistent ? ` · разные веса (без прибавки)` : '') +
+              (m.compState === 'partial' && m.completedSets.length >= m.sets && !m.setsBalanced && m.actualSum >= m.minPassSum ? ` · неровные повт. (без прибавки)` : '') +
+              (m.compState === 'partial' && m.weightConsistent && m.confirmedW > m.w ? ` · ниже диапазона ${m.ex.range[0]}–${m.ex.range[1]} (база сохранится)` : '') +
+              (m.weightBelowPlan ? ` · вес ниже плана (${fmt(m.minCheckedW)} < ${fmt(m.w)} кг)` : '');
+        }
+      }
+      const doneCnt = models.filter(x => x.isDone).length;
+      const totalSets = models.reduce((s, x) => s + x.completedSets.length, 0);
+      const plannedSets = models.reduce((s, x) => s + x.sets, 0);
+      document.getElementById('wkProgressPill').textContent = `${doneCnt} / ${models.length} упр.`;
+      document.getElementById('wkBar').style.width = `${Math.round((doneCnt / models.length) * 100)}%`;
+      document.getElementById('wkSubStats').textContent = `Выполнено подходов: ${totalSets} / ${plannedSets}`;
       updateLiveForecast(models);
     }
 
-    function toggleSetCheck(slot, idx) {
-      const sObj = getSlotObj(slot);
-      if (!sObj) return;
-      const d = ensureDraft(sObj);
+    function stepVal(slot, rIdx, col, delta) {
+      const d = db.draft[slot];
+      if (!d || !d.sets[rIdx]) return;
       const ex = getEx(d.exId);
-      const nextState = !d.checked[idx];
-
-      if (nextState) {
-        const w = pNum(d.sets[idx][0]);
-        const rp = pNum(d.sets[idx][1], true);
-        if (!validW(w, ex) || !rp || rp <= 0) {
-          toast('Укажи корректный вес и повторы');
-          return;
-        }
+      const cur = pNum(d.sets[rIdx][col], col === 1) ?? 0;
+      let nextVal;
+      if (col === 0 && !ex.bare && ex.equip === 'dumbbell') {
+        nextVal = delta > 0 ? nextAvailableWeight(cur, ex) : (cur <= getGymRacks().dumbbell[0] ? 0 : prevAvailableWeight(cur, ex));
+      } else {
+        nextVal = col === 1 ? Math.max(1, cur + delta) : Math.max(0, round2(cur + delta));
       }
-
-      d.checked[idx] = nextState;
-      tgHaptic(nextState ? 'medium' : 'light');
+      d.sets[rIdx][col] = String(nextVal);
+      tgHaptic('light');
       saveDB();
       renderWorkout();
+    }
 
+    function editVal(slot, rIdx, col, val) {
+      const d = db.draft[slot];
+      if (!d || !d.sets[rIdx]) return;
+      d.sets[rIdx][col] = val;
+      saveDB();
+      updateCardLiveUI(slot);
+    }
+
+    function toggleSetCheck(slot, rIdx) {
+      const t = curTurn();
+      const daySlots = SLOTS[t % 2];
+      const sIdx = daySlots.findIndex(s => s.s === slot);
+      const d = db.draft[slot];
+      if (!d || !d.sets[rIdx]) return;
+      const ex = getEx(d.exId);
+      d.checked = d.checked || {};
+      const nextState = !d.checked[rIdx];
       if (nextState) {
-        const daySlots = SLOTS[curTurn() % 2];
-        const slotIdx = daySlots.findIndex(x => x.s === slot);
-        const isLastSet = idx === d.sets.length - 1;
-        if (isLastSet) {
-          const nextObj = daySlots[slotIdx + 1];
-          const nextExName = nextObj ? getEx(db.draft[nextObj.s]?.exId || nextObj.ex).name : 'Завершение тренировки';
-          startTimer('ex', `Далее: ${nextExName}`);
-        } else {
-          const mode = (ex.kind === 'base' || ex.kind === 'legs') ? 'base' : 'iso';
-          startTimer(mode, `${ex.name} · подход ${idx + 2} из ${d.sets.length}`);
+        const w = pNum(d.sets[rIdx][0]);
+        const rp = pNum(d.sets[rIdx][1], true);
+        if (!validW(w, ex) || !rp) {
+          tgHaptic('error');
+          toast('Введи корректный вес и повторения');
+          return;
         }
+        d.checked[rIdx] = true;
+        tgHaptic('medium');
+        const isLastSet = rIdx >= d.sets.length - 1;
+        if (isLastSet) {
+          const nextSlot = daySlots[sIdx + 1];
+          const nextExName = nextSlot ? getEx(db.draft[nextSlot.s]?.exId || nextSlot.ex).name : 'Завершение тренировки';
+          startTimer('ex', db.timer.ex || 180, `Далее: ${nextExName}`);
+        } else {
+          const restSec = (ex.kind === 'base' || ex.kind === 'legs') ? (db.timer.base || 150) : (db.timer.iso || 90);
+          startTimer('set', restSec, `${ex.name} · подход ${rIdx + 2}`);
+        }
+      } else {
+        d.checked[rIdx] = false;
+        tgHaptic('select');
       }
+      saveDB();
+      renderWorkout();
+    }
+
+    function setRpe(slot, val) {
+      const d = db.draft[slot];
+      if (!d) return;
+      d.rpe = d.rpe === val ? '' : val;
+      tgHaptic('select');
+      saveDB();
+      renderWorkout();
+    }
+
+    function markWarm(slot,i,flag){
+      const pair=db.draft[slot]?.sets?.[i];
+      if(!pair)return;
+      pair[2]=flag;
+      saveDB();renderWorkout();
     }
 
     function addSetRow(slot) {
-      const sObj = getSlotObj(slot);
-      if (!sObj) return;
-      const d = ensureDraft(sObj);
-      if (d.sets.length >= 6) return;
+      const d = db.draft[slot];
+      if (!d || d.sets.length >= 6) return;
       const last = d.sets[d.sets.length - 1] || ['20', '10'];
       d.sets.push([last[0], last[1]]);
+      tgHaptic('light');
       saveDB();
       renderWorkout();
     }
 
     function removeSetRow(slot) {
-      const sObj = getSlotObj(slot);
-      if (!sObj) return;
-      const d = ensureDraft(sObj);
-      if (d.sets.length <= 1) return;
+      const d = db.draft[slot];
+      if (!d || d.sets.length <= 1) return;
       const lastIdx = d.sets.length - 1;
       d.sets.pop();
-      delete d.checked[lastIdx];
+      if (d.checked) delete d.checked[lastIdx];
+      tgHaptic('light');
       saveDB();
       renderWorkout();
     }
 
     function fillAllSets(slot) {
-      const sObj = getSlotObj(slot);
+      const t = curTurn();
+      const sObj = SLOTS[t % 2].find(s => s.s === slot);
       if (!sObj) return;
-      const d = ensureDraft(sObj);
+      const d = ensureDraft(sObj, t);
       const ex = getEx(d.exId);
-      const pMap = dayPeakBonusMap(curTurn(), true);
-      const p = wavePlan(basePlan(d.exId), ex, curTurn(), !!pMap[slot], getReadiness());
-      const firstW = pNum(d.sets[0]?.[0]);
-      const useW = validW(firstW, ex) ? firstW : p.w;
-      d.sets = Array.from({ length: p.sets }, () => [String(useW), String(p.reps)]);
+      const pMap = dayPeakBonusMap(t, true);
+      const caps = daySetCaps(t, true);
+      const p = wavePlan(basePlan(d.exId), ex, t, !!pMap[slot], getReadiness());
+      const cappedSets = caps[slot] !== undefined ? Math.min(p.sets, caps[slot]) : p.sets;
+      const useW = pNum(d.sets.find(pair=>pair[2]!==true)?.[0]);
+      const warm=d.sets.map((pair,i)=>({pair,done:d.checked?.[i]})).filter(x=>x.pair[2]===true);
+      const wStr = validW(useW, ex) ? String(useW) : String(p.w);
+      d.sets = Array.from({ length: cappedSets }, () => [wStr, String(p.reps)]);
       d.checked = {};
-      for (let i = 0; i < p.sets; i++) d.checked[i] = true;
+      for (let i = 0; i < cappedSets; i++) d.checked[i+warm.length] = true;
+      d.sets=warm.map(x=>x.pair).concat(d.sets);
+      warm.forEach((x,i)=>{d.checked[i]=!!x.done});
       if (d.rpe === 'skip') d.rpe = '';
-      tgHaptic('medium');
+      tgHaptic('success');
       saveDB();
       renderWorkout();
-      toast('Все подходы отмечены по плану');
-    }
-
-    function setRpe(slot, rpe) {
-      const sObj = getSlotObj(slot);
-      if (!sObj) return;
-      const d = ensureDraft(sObj);
-      d.rpe = d.rpe === rpe ? '' : rpe;
-      tgHaptic('select');
-      saveDB();
-      renderWorkout();
+      toast('Заполнено по плану · выбери RIR');
     }
 
     function swapExercise(slot) {
-      const sObj = getSlotObj(slot);
+      const t = curTurn();
+      const sObj = SLOTS[t % 2].find(s => s.s === slot);
       if (!sObj || !sObj.alt) return;
-      const d = ensureDraft(sObj);
-      const newExId = d.exId === sObj.ex ? sObj.alt : sObj.ex;
-      const newEx = getEx(newExId);
-      confirmModal('Заменить упражнение?', `Переключить на «${newEx.name}»? Черновик этой карточки обновится.`, 'Заменить', () => {
-        const pMap = dayPeakBonusMap(curTurn(), true);
-        const p = wavePlan(basePlan(newExId), newEx, curTurn(), !!pMap[slot], getReadiness());
+      const curId = db.draft[slot]?.exId || sObj.ex;
+      const nextId = curId === sObj.ex ? sObj.alt : sObj.ex;
+      const nextEx = getEx(nextId);
+      confirmModal('Заменить упражнение?', `Поменять на «${nextEx.name}»? Черновик этой карточки сбросится.`, 'Заменить', () => {
+        db.draft[slot] = { exId: nextId, sets: [], checked: {}, rpe: '' };
+        const pMap = dayPeakBonusMap(t, true);
+        const caps = daySetCaps(t, true);
+        const p = wavePlan(basePlan(nextId), nextEx, t, !!pMap[slot], getReadiness());
+        const cappedSets = caps[slot] !== undefined ? Math.min(p.sets, caps[slot]) : p.sets;
         db.draft[slot] = {
-          exId: newExId,
-          sets: Array.from({ length: p.sets }, () => [String(p.w), String(p.reps)]),
+          exId: nextId,
+          sets: Array.from({ length: cappedSets }, () => [String(p.w), String(p.reps)]),
           checked: {},
           rpe: ''
         };
-        tgHaptic('light');
+        tgHaptic('select');
         saveDB();
         renderWorkout();
-        toast(`Выбрано: ${newEx.name}`);
+        toast(`Заменено: ${nextEx.name}`);
       }, true);
     }
 
     function finishSession(status) {
-      if (viewTurn !== curTurn()) return;
-      const daySlots = SLOTS[curTurn() % 2];
-      const models = daySlots.map(s => slotModel(s, curTurn()));
+      if (viewTurn !== curTurn() || db.medPause) return;
+      const t = curTurn();
+      const daySlots = SLOTS[t % 2];
+      const models = daySlots.map(s => slotModel(s, t));
       const errEl = document.getElementById('finishErr');
+      errEl.textContent = '';
 
       if (status === 'ok') {
-        const missing = models.find(m => !m.isDone);
-        if (missing) {
-          errEl.textContent = `Не заполнено: ${missing.ex.name} (отметь подходы ✓ и выбери RIR или «Пропуск»)`;
-          openSlot = missing.slot;
+        const bad = models.find(m => !m.isDone);
+        if (bad) {
+          errEl.textContent = `Отметь подходы и выбери RIR (или «Пропуск»): ${bad.ex.name}`;
+          openSlot = bad.slot;
+          tgHaptic('error');
           renderWorkout();
-          setTimeout(() => document.getElementById('card-' + missing.slot)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
+          const cardEl = document.getElementById('card-' + bad.slot);
+          if (cardEl) cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
           return;
         }
         if (models.every(m => m.rpe === 'skip')) status = 'skip';
       }
 
       const title = status === 'skip' ? 'Пропустить тренировку?' : 'Завершить тренировку?';
-      const desc = status === 'skip'
-        ? 'Занятие попадёт в историю как пропуск, нагрузки останутся прежними.'
-        : 'Результаты сохранятся в историю, а тренер рассчитает веса и повторения на следующую неделю.';
+      const msg = status === 'skip'
+        ? 'День запишется как пропуск без изменения рабочих весов.'
+        : 'Результаты сохранятся в историю, и тренер рассчитает план на следующую неделю.';
 
-      confirmModal(title, desc, status === 'skip' ? 'Пропустить' : 'Завершить', () => {
+      confirmModal(title, msg, status === 'skip' ? 'Пропустить' : 'Завершить', () => {
         stopTimer();
-        const t = curTurn();
+        if (status === 'skip') {
+          models.forEach(m => { m.completedSets = []; m.rpe = 'skip'; m.compState = 'skip'; });
+        }
         const readiness = getReadiness();
         const nexts = computeNext(models, t, status, readiness);
         db.history.push({
@@ -2367,14 +3167,8 @@
           status,
           readiness,
           rows: models.map((m, i) => ({
-            slot: m.slot,
-            exId: m.exId,
-            sets: m.sets,
-            reps: m.reps,
-            w: m.displayW,
-            actual: status === 'skip' || m.rpe === 'skip' ? [] : m.completedSets,
-            rpe: status === 'skip' ? 'skip' : m.rpe,
-            next: nexts[i]
+            slot: m.slot, exId: m.exId, sets: m.sets, reps: m.reps, w: m.displayW,
+            actual: m.completedSets, rpe: m.rpe, next: nexts[i]
           }))
         });
         db.draft = {};
@@ -2386,315 +3180,300 @@
         initStrengthSel();
         renderAll();
         window.scrollTo({ top: 0, behavior: 'smooth' });
-        toast(status === 'skip' ? 'Занятие пропущено' : 'Тренировка сохранена!');
+        toast(status === 'skip' ? 'Тренировка пропущена' : 'Тренировка сохранена!');
       }, status === 'ok');
     }
 
     /* =========================================================
-       6B. WARMUP (PAP) & VISUAL BARBELL PLATE CALCULATOR
-       ========================================================= */
-    const PLATE_COLORS = {
-      25: { bg: '#FF5A5F', h: 58 },
-      20: { bg: '#3B82F6', h: 54 },
-      15: { bg: '#FACC15', h: 48 },
-      10: { bg: '#22C55E', h: 42 },
-      5:  { bg: '#F4F5F7', h: 35 },
-      2.5:{ bg: '#FB923C', h: 30 },
-      1.25:{ bg: '#A78BFA', h: 25 },
-      0.5:{ bg: '#94A3B8', h: 22 }
-    };
-    const AVAIL_PLATES = [25, 20, 15, 10, 5, 2.5, 1.25, 0.5];
-    let plateState = { w: 40, bar: 20, name: 'Штанга' };
-
-    function openPlateModal(weight = 40, name = 'Рабочий вес', barbell = true) {
-      const w = Number(weight) || 20;
-      const bar = barbell ? (w >= 20 ? 20 : w >= 10 ? 10 : 0) : 0;
-      plateState = { w, bar, name };
-      renderPlateModal();
-    }
-
-    function setPlateBar(bar) {
-      plateState.bar = bar;
-      tgHaptic('select');
-      renderPlateModal();
-    }
-
-    function shiftPlateW(delta) {
-      plateState.w = Math.max(2.5, round2(plateState.w + delta));
-      tgHaptic('select');
-      renderPlateModal();
-    }
-
-    function calcPlatesPerSide(totalW, barW) {
-      let side = round2((totalW - barW) / 2);
-      if (side <= 0) return { plates: [], rem: 0, actual: barW };
-      const plates = [];
-      for (const p of AVAIL_PLATES) {
-        while (side + 1e-6 >= p) {
-          plates.push(p);
-          side = round2(side - p);
-        }
-      }
-      const actual = round2(barW + plates.reduce((s, x) => s + x, 0) * 2);
-      return { plates, rem: side, actual };
-    }
-
-    function renderPlateModal() {
-      const { w, bar, name } = plateState;
-      const calc = calcPlatesPerSide(w, bar);
-      const discs = calc.plates.map(p => {
-        const st = PLATE_COLORS[p] || { bg: '#CBD5E1', h: 26 };
-        return `<div class="plate-disc" style="background:${st.bg}; height:${st.h}px;">${p}</div>`;
-      }).join('');
-      const discsRev = calc.plates.slice().reverse().map(p => {
-        const st = PLATE_COLORS[p] || { bg: '#CBD5E1', h: 26 };
-        return `<div class="plate-disc" style="background:${st.bg}; height:${st.h}px;">${p}</div>`;
-      }).join('');
-
-      const rnd = (val) => Math.max(bar || 2.5, Math.round(val / 2.5) * 2.5);
-      const warmups = [
-        { lbl: '1. Суставная активация (~50%)', wt: rnd(w * 0.5), reps: '8 повт. · легко' },
-        { lbl: '2. Включение волокон (~75%)', wt: rnd(w * 0.75), reps: '4 повт. · чётко' },
-        { lbl: '3. Потенцирование ЦНС (~90%)', wt: rnd(w * 0.9), reps: '1–2 повт. · без усталости' }
-      ];
-
-      const summaryTxt = bar === 0
-        ? `Гантели / тренажёр: <strong>${fmt(w)} кг</strong>`
-        : calc.plates.length
-          ? `На каждую сторону: <strong>${calc.plates.map(fmt).join(' + ')} кг</strong> (итого ${fmt(calc.actual)} кг)`
-          : `Только пустой гриф (${bar} кг)`;
-
-      openModal(`
-        <span class="kicker">КАЛЬКУЛЯТОР БЛИНОВ И РАЗМИНКИ (PAP)</span>
-        <h3 class="mb-2">${esc(name)}</h3>
-
-        <div class="row-gap mb-2">
-          <button class="btn-ghost btn-sm" onclick="shiftPlateW(-2.5)">−2,5</button>
-          <div style="text-align:center; font-size:22px; font-weight:900; color:var(--accent);" class="tnum">${fmt(w)} кг</div>
-          <button class="btn-ghost btn-sm" onclick="shiftPlateW(2.5)">+2,5</button>
-        </div>
-
-        <div class="row-gap mb-2">
-          ${[20, 15, 10, 0].map(b =>
-            `<button class="btn-sm ${bar === b ? 'btn-accent' : 'btn-ghost'}" onclick="setPlateBar(${b})">${b === 0 ? 'Без грифа' : 'Гриф ' + b}</button>`
-          ).join('')}
-        </div>
-
-        ${bar > 0 ? `
-          <div class="barbell-vis">
-            ${discsRev}<div class="bar-collar"></div><div class="bar-shaft"></div><div class="bar-collar"></div>${discs}
-          </div>
-        ` : ''}
-        <div class="muted mb-2" style="text-align:center; font-size:13px;">${summaryTxt}</div>
-
-        <span class="kicker mt-2">РАЗМИНОЧНАЯ ПИРАМИДА (PAP)</span>
-        <div class="mt-1">
-          ${warmups.map(u => `<div class="warmup-row tnum"><span>${u.lbl}</span><strong>${fmt(u.wt)} кг × ${u.reps}</strong></div>`).join('')}
-        </div>
-
-        <button class="btn-ghost btn-block mt-2" onclick="closeModal()">Закрыть</button>
-      `);
-    }
-
-    /* =========================================================
-       7. FLOATING SMART REST TIMER (WEB AUDIO + VIBRO)
+       7. SMART REST TIMER & BARBELL PLATE / WARMUP CALCULATOR
        ========================================================= */
     let audioCtx = null;
-    const RING_LEN = 2 * Math.PI * 20;
 
-    function unlockAudio() {
+    function ensureAudio() {
       try {
-        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        if (!audioCtx) audioCtx = new AC();
         if (audioCtx.state === 'suspended') audioCtx.resume();
       } catch (e) {}
     }
 
-    function playBeep() {
+    function playTimerDone() {
       if (db.timer.sound) {
         try {
-          unlockAudio();
-          [0, 0.24].forEach((delay, idx) => {
-            const osc = audioCtx.createOscillator();
-            const gain = audioCtx.createGain();
-            osc.type = 'sine';
-            osc.frequency.value = idx === 0 ? 780 : 1040;
-            gain.gain.setValueAtTime(0.12, audioCtx.currentTime + delay);
-            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + delay + 0.2);
-            osc.connect(gain);
-            gain.connect(audioCtx.destination);
-            osc.start(audioCtx.currentTime + delay);
-            osc.stop(audioCtx.currentTime + delay + 0.22);
-          });
+          ensureAudio();
+          if (audioCtx) {
+            [0, 0.22].forEach(offset => {
+              const osc = audioCtx.createOscillator();
+              const gain = audioCtx.createGain();
+              osc.connect(gain);
+              gain.connect(audioCtx.destination);
+              osc.type = 'sine';
+              osc.frequency.value = offset === 0 ? 784 : 1046;
+              gain.gain.setValueAtTime(0.09, audioCtx.currentTime + offset);
+              gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + offset + 0.25);
+              osc.start(audioCtx.currentTime + offset);
+              osc.stop(audioCtx.currentTime + offset + 0.28);
+            });
+          }
         } catch (e) {}
       }
       if (db.timer.vibro) {
-        tgHaptic('warn');
+        tgHaptic('success');
         try { navigator.vibrate?.([180, 90, 220]); } catch (e) {}
       }
     }
 
-    function startTimer(mode, nextLabel = '') {
-      unlockAudio();
-      const total = db.timer[mode] || 120;
+    function startTimer(mode, seconds, nextLabel) {
+      ensureAudio();
+      const total = Math.max(15, Number(seconds) || 90);
       db.timer.active = {
         mode,
         total,
-        end: Date.now() + total * 1000,
-        hold: null,
-        rang: false,
-        next: nextLabel
+        endAt: Date.now() + total * 1000,
+        pausedLeft: null,
+        nextLabel: nextLabel || '',
+        rang: false
       };
-      saveDB();
+      saveDB(false);
       tickTimer();
     }
 
-    function getTimerLeftMs() {
-      const a = db.timer.active;
-      if (!a) return 0;
-      return Math.max(0, a.hold !== null ? a.hold : a.end - Date.now());
-    }
-
     function tickTimer() {
-      const a = db.timer.active;
       const box = document.getElementById('timerFloat');
-      if (!a) {
+      const act = db.timer.active;
+      if (!box) return;
+      if (!act) {
         box.classList.remove('show', 'mode-ex', 'done');
         document.body.classList.remove('has-timer');
         return;
       }
-
-      document.body.classList.add('has-timer');
       box.classList.add('show');
-      box.classList.toggle('mode-ex', a.mode === 'ex');
+      document.body.classList.add('has-timer');
+      box.classList.toggle('mode-ex', act.mode === 'ex');
 
-      const leftMs = getTimerLeftMs();
+      const leftMs = act.pausedLeft != null ? act.pausedLeft : Math.max(0, act.endAt - Date.now());
       const leftSec = Math.ceil(leftMs / 1000);
-      const done = leftSec <= 0;
 
-      if (done && !a.rang) {
-        a.rang = true;
-        saveDB();
-        playBeep();
+      if (leftSec === 0 && !act.rang) {
+        act.rang = true;
+        saveDB(false);
+        playTimerDone();
       }
 
-      box.classList.toggle('done', done);
-      const modeNames = { base: 'Отдых · База', iso: 'Отдых · Изоляция', ex: 'Смена упражнения' };
-      const titleEl = document.getElementById('tTitle');
-      titleEl.textContent = done ? 'Время вышло — к снаряду!' : (modeNames[a.mode] || 'Отдых');
-      titleEl.style.color = a.mode === 'ex' && !done ? 'var(--deload)' : 'var(--accent)';
-
-      document.getElementById('tNext').textContent = a.next || '';
+      box.classList.toggle('done', leftSec === 0);
+      document.getElementById('tTitle').textContent = leftSec === 0
+        ? 'Отдых завершён · к снаряду!'
+        : (act.mode === 'ex' ? 'Отдых между упражнениями' : 'Отдых между подходами');
+      document.getElementById('tNext').textContent = act.nextLabel || '';
       document.getElementById('tDigits').textContent = mmss(leftSec);
-      document.getElementById('btnTPause').textContent = a.hold !== null ? 'Старт' : 'Пауза';
-      document.getElementById('btnTPause').disabled = done;
 
-      const frac = Math.min(1, Math.max(0, leftMs / (a.total * 1000)));
-      document.getElementById('ringFg').style.strokeDashoffset = String(RING_LEN * (1 - frac));
+      const pBtn = document.getElementById('btnTPause');
+      pBtn.disabled = leftSec === 0;
+      pBtn.textContent = act.pausedLeft != null ? 'Старт' : 'Пауза';
+
+      const ratio = Math.min(1, Math.max(0, leftMs / (Math.max(1, act.total) * 1000)));
+      const ring = document.getElementById('ringFg');
+      if (ring) ring.style.strokeDashoffset = (125.66 * (1 - ratio)).toFixed(2);
     }
 
-    function shiftTimer(deltaSec) {
-      const a = db.timer.active;
-      if (!a) return;
-      const nextMs = Math.max(5000, getTimerLeftMs() + deltaSec * 1000);
-      if (a.hold !== null) a.hold = nextMs;
-      else a.end = Date.now() + nextMs;
-      if (nextMs / 1000 > a.total) a.total = Math.ceil(nextMs / 1000);
-      a.rang = false;
-      saveDB();
+    function shiftTimer(delta) {
+      const act = db.timer.active;
+      if (!act) return;
+      const curMs = act.pausedLeft != null ? act.pausedLeft : Math.max(0, act.endAt - Date.now());
+      const nextMs = Math.max(5000, curMs + delta * 1000);
+      if (act.pausedLeft != null) act.pausedLeft = nextMs;
+      else act.endAt = Date.now() + nextMs;
+      act.total = Math.max(act.total, Math.ceil(nextMs / 1000));
+      act.rang = false;
+      tgHaptic('light');
+      saveDB(false);
       tickTimer();
     }
 
     function toggleTimerPause() {
-      const a = db.timer.active;
-      if (!a) return;
-      if (a.hold === null) {
-        a.hold = getTimerLeftMs();
+      const act = db.timer.active;
+      if (!act) return;
+      if (act.pausedLeft != null) {
+        act.endAt = Date.now() + act.pausedLeft;
+        act.pausedLeft = null;
       } else {
-        a.end = Date.now() + a.hold;
-        a.hold = null;
-        unlockAudio();
+        act.pausedLeft = Math.max(0, act.endAt - Date.now());
       }
-      saveDB();
+      tgHaptic('select');
+      saveDB(false);
       tickTimer();
     }
 
     function stopTimer() {
       db.timer.active = null;
-      saveDB();
+      saveDB(false);
       tickTimer();
     }
 
     function openTimerSettings() {
-      const opts = (sel) => [45, 60, 75, 90, 120, 150, 180, 210, 240, 300]
-        .map(s => `<option value="${s}" ${s === sel ? 'selected' : ''}>${mmss(s)}</option>`).join('');
+      const opts = [45, 60, 75, 90, 105, 120, 150, 180, 210, 240, 300];
+      const mkOpts = cur => opts.map(s => `<option value="${s}" ${Number(cur) === s ? 'selected' : ''}>${mmss(s)}</option>`).join('');
       openModal(`
-        <span class="kicker">АВТОТАЙМЕРЫ ОТДЫХА</span>
-        <h3 class="mb-2">Настройка интервалов</h3>
-        <label class="muted">Базовые и ноги (подходы)</label>
-        <select id="tSetBase" class="mb-2 mt-1">${opts(db.timer.base)}</select>
-        <label class="muted">Изоляция и пресс (подходы)</label>
-        <select id="tSetIso" class="mb-2 mt-1">${opts(db.timer.iso)}</select>
-        <label class="muted">Между упражнениями (посл. подход)</label>
-        <select id="tSetEx" class="mb-2 mt-1">${opts(db.timer.ex)}</select>
-        <div class="row mb-2 mt-1">
-          <label class="row-gap" style="flex:0 0 auto;"><input type="checkbox" class="chk-big" id="tSetSound" ${db.timer.sound ? 'checked' : ''}/> Звук</label>
-          <label class="row-gap" style="flex:0 0 auto;"><input type="checkbox" class="chk-big" id="tSetVibro" ${db.timer.vibro ? 'checked' : ''}/> Вибрация</label>
-        </div>
+        <span class="kicker">НАСТРОЙКИ ТАЙМЕРОВ</span>
+        <h3 class="mb-2">Автоотдых в зале</h3>
+        <div class="mb-2"><label class="muted">Базовые и ноги (подход)</label><select id="selTBase" class="mt-1">${mkOpts(db.timer.base)}</select></div>
+        <div class="mb-2"><label class="muted">Изоляция и руки (подход)</label><select id="selTIso" class="mt-1">${mkOpts(db.timer.iso)}</select></div>
+        <div class="mb-2"><label class="muted">Между упражнениями</label><select id="selTEx" class="mt-1">${mkOpts(db.timer.ex)}</select></div>
+        <label class="row mb-2">Звук <input style="width:auto" type="checkbox" id="chkTSound" ${db.timer.sound?'checked':''}></label>
+        <label class="row mb-2">Вибрация <input style="width:auto" type="checkbox" id="chkTVibro" ${db.timer.vibro?'checked':''}></label>
         <div class="row-gap mt-2">
           <button class="btn-accent" onclick="saveTimerSettings()">Сохранить</button>
           <button class="btn-ghost" onclick="closeModal()">Закрыть</button>
         </div>
         <div class="row-gap mt-2">
-          <button class="btn-sm btn-ghost" onclick="closeModal(); startTimer('base', 'Ручной запуск · База')">▶ База</button>
-          <button class="btn-sm btn-ghost" onclick="closeModal(); startTimer('ex', 'Ручной запуск · Упражнение')">▶ Упражнение</button>
+          <button class="btn-ghost btn-sm" onclick="closeModal(); startTimer('set', db.timer.base, 'Ручной запуск · база');">▶ База (${mmss(db.timer.base)})</button>
+          <button class="btn-ghost btn-sm" onclick="closeModal(); startTimer('ex', db.timer.ex, 'Ручной запуск · переход');">▶ Переход (${mmss(db.timer.ex)})</button>
         </div>
       `);
     }
 
     function saveTimerSettings() {
-      db.timer.base = Number(document.getElementById('tSetBase').value);
-      db.timer.iso = Number(document.getElementById('tSetIso').value);
-      db.timer.ex = Number(document.getElementById('tSetEx').value);
-      db.timer.sound = document.getElementById('tSetSound').checked;
-      db.timer.vibro = document.getElementById('tSetVibro').checked;
+      db.timer.base = Number(document.getElementById('selTBase').value) || 150;
+      db.timer.iso = Number(document.getElementById('selTIso').value) || 90;
+      db.timer.ex = Number(document.getElementById('selTEx').value) || 180;
+      db.timer.sound = document.getElementById('chkTSound').checked;
+      db.timer.vibro = document.getElementById('chkTVibro').checked;
       saveDB();
       closeModal();
       toast('Таймеры обновлены');
     }
 
+    function calcBarPlates(totalW, barW = 20) {
+      const perSide = (totalW - barW) / 2;
+      if (perSide <= 0) return { plates: [], rem: 0, perSide: 0 };
+      const catalog = [
+        { w: 25, h: 58, col: '#FF5A5F' },
+        { w: 20, h: 56, col: '#3B82F6' },
+        { w: 15, h: 50, col: '#FACC15' },
+        { w: 10, h: 44, col: '#22C55E' },
+        { w: 5,  h: 36, col: '#E5E7EB' },
+        { w: 2.5,h: 30, col: '#F97316' },
+        { w: 1.25,h: 26, col: '#A78BFA' }
+      ];
+      let left = round2(perSide);
+      const plates = [];
+      catalog.forEach(p => {
+        while (left + 1e-6 >= p.w) {
+          plates.push(p);
+          left = round2(left - p.w);
+        }
+      });
+      return { plates, rem: left, perSide: round2(perSide) };
+    }
+
+    function renderPlateHTML(weight, isBar, barW = 20) {
+      const w = Math.max(0, Number(weight) || 0);
+      let barSection = '';
+      if (isBar) {
+        const res = calcBarPlates(w, barW);
+        const sideText = res.plates.length
+          ? res.plates.map(p => `${fmt(p.w)} кг`).join(' + ')
+          : (w <= barW ? 'Пустой гриф' : 'Без дисков');
+        const discsL = res.plates.slice().reverse().map(p =>
+          `<div class="plate-disc" style="height:${p.h}px; background:${p.col};">${p.w}</div>`
+        ).join('');
+        const discsR = res.plates.map(p =>
+          `<div class="plate-disc" style="height:${p.h}px; background:${p.col};">${p.w}</div>`
+        ).join('');
+        barSection =
+          `<div class="barbell-vis">${discsL}<div class="bar-collar"></div><div class="bar-shaft"></div><div class="bar-collar"></div>${discsR}</div>` +
+          `<div class="muted tnum mb-2" style="font-size:13px;">На каждую сторону (${fmt(res.perSide)} кг): <strong>${sideText}</strong>` +
+            `${res.rem > 0.01 ? `<span class="amber-txt"> (остаток ${fmt(res.rem)} кг)</span>` : ''}</div>`;
+      }
+
+      const step = isBar ? getGymRacks().barbellStep : 1;
+      const snap = v => Math.max(isBar ? Math.min(barW, w) : 0, round2(Math.round(v / step) * step));
+      const warmups = w > 0 ? [
+        { pct: '50%', w: snap(w * 0.5), reps: '8 повт.', note: 'Разогрев суставов' },
+        { pct: '75%', w: snap(w * 0.75), reps: '4 повт.', note: 'Активация ЦНС' },
+        { pct: '90%', w: snap(w * 0.9), reps: '2 повт.', note: 'Потенциация (PAP)' }
+      ] : [];
+
+      const warmupHTML = warmups.length
+        ? `<div class="mt-2"><span class="kicker">РАЗМИНКА PAP (БЕЗ УТОМЛЕНИЯ)</span>` +
+          warmups.map(u =>
+            `<div class="warmup-row tnum"><span><strong>${fmt(u.w)} кг</strong> × ${u.reps}</span><span class="muted">${u.pct} · ${u.note}</span></div>`
+          ).join('') + `</div>`
+        : '';
+
+      return barSection + warmupHTML;
+    }
+
+    function openPlateModal(weight, name, isBar) {
+      const w = Number(weight) || 20;
+      openModal(`
+        <span class="kicker">КАЛЬКУЛЯТОР БЛИНОВ И РАЗМИНКИ</span>
+        <h3 class="mb-2">${esc(name || 'Снаряд')}</h3>
+        <div class="row-gap mb-2">
+          <div><label class="muted">Рабочий вес, кг</label>
+            <input id="inpPlateW" type="number" step="0.5" min="0" max="400" value="${w}" class="mt-1 tnum" oninput="updatePlateModal(${!!isBar})" /></div>
+          ${isBar ? `<div><label class="muted">Вес грифа</label>
+            <select id="selBarW" class="mt-1" onchange="updatePlateModal(true)">
+              <option value="20" selected>20 кг (олимп.)</option>
+              <option value="15">15 кг (жен./корот.)</option>
+              <option value="10">10 кг (EZ / малый)</option>
+            </select></div>` : ''}
+        </div>
+        <div id="plateModalBody">${renderPlateHTML(w, !!isBar, 20)}</div>
+        <button class="btn-ghost btn-block mt-2" onclick="closeModal()">Закрыть</button>
+      `);
+    }
+
+    function updatePlateModal(isBar) {
+      const w = pNum(document.getElementById('inpPlateW')?.value) || 0;
+      const barW = Number(document.getElementById('selBarW')?.value) || 20;
+      const body = document.getElementById('plateModalBody');
+      if (body) body.innerHTML = renderPlateHTML(w, isBar, barW);
+    }
+
     /* =========================================================
-       8. TAB 2: NUTRITION & SHOPPING (≤ 400 BYN / MONTH)
+       8. TAB 2: NUTRITION (≤ 400 BYN/MONTH) & SHOPPING CART
        ========================================================= */
-    const getPrice = i => (db.food.prices[i] !== undefined ? db.food.prices[i] : FOODS[i][2]);
-    const foodUnit = i => i === 3 ? 'шт.' : (i === 5 || i === 6) ? 'мл' : 'г';
-    const money = x => x.toFixed(2).replace('.', ',');
+    const money = x => Number(x || 0).toFixed(2).replace('.', ',');
+    const foodUnit = i => (i === 3 ? 'шт.' : (i === 5 || i === 6) ? 'мл' : 'г');
+    const getPrice = i => (db.food.prices[i] !== undefined ? Number(db.food.prices[i]) : FOODS[i][2]);
+
+    function dateForFoodDay(d) {
+      const now = new Date();
+      const curIdx = (now.getDay() + 6) % 7;
+      const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + (d - curIdx));
+      return isoDate(target);
+    }
 
     function calcDayFood(d) {
+      const calDate = dateForFoodDay(d);
       let kcal = 0, p = 0, f = 0, c = 0, cost = 0;
       const qty = FOODS.map(() => 0);
-      const meals = MEALS.map((group, mIdx) => {
-        const key = `${d}-${mIdx}`;
-        const pick = db.food.swap[key] !== undefined ? db.food.swap[key] : Number(WEEK_PLAN[d][mIdx]);
-        const arr = group[pick % group.length];
-        let mk = 0, mp = 0;
+      const meals = MEALS.map((variants, mIdx) => {
+        const swapKey = `${d}-${mIdx}`;
+        const vIdx = db.food.swap[swapKey] !== undefined ? db.food.swap[swapKey] : Number(WEEK_PLAN[d][mIdx]);
+        const arr = variants[vIdx % variants.length];
         const items = [];
-        for (let x = 1; x < arr.length; x += 2) {
-          const fi = arr[x], amt = arr[x + 1], fd = FOODS[fi];
-          const mul = fi === 3 ? amt : amt / 100;
-          const gross = amt / (fd[7] || 1);
-          qty[fi] += gross;
-          cost += getPrice(fi) * (gross / fd[1]);
-          mk += fd[3] * mul;
-          mp += fd[4] * mul;
-          kcal += fd[3] * mul;
-          p += fd[4] * mul;
-          f += fd[5] * mul;
-          c += fd[6] * mul;
-          items.push(`${fd[0]} · ${amt} ${foodUnit(fi)}`);
+        let mk = 0, mp = 0;
+        for (let k = 1; k < arr.length; k += 2) {
+          const i = arr[k], n = arr[k + 1], fd = FOODS[i];
+          const ratio = n / (i === 3 ? 1 : 100);
+          const rawQ = n / (fd[7] || 1);
+          qty[i] += rawQ;
+          cost += (getPrice(i) * rawQ) / fd[1];
+          mk += fd[3] * ratio;
+          mp += fd[4] * ratio;
+          kcal += fd[3] * ratio;
+          p += fd[4] * ratio;
+          f += fd[5] * ratio;
+          c += fd[6] * ratio;
+          items.push(`${fd[0]} · ${n} ${foodUnit(i)}`);
         }
-        return { title: arr[0], items, kcal: Math.round(mk), p: Math.round(mp), eaten: !!db.food.eaten[key] };
+        const eatenKey = `${calDate}-${mIdx}`;
+        return { title: arr[0], items, kcal: Math.round(mk), p: Math.round(mp), eaten: !!db.food.eaten[eatenKey] };
       });
-      return { meals, kcal: Math.round(kcal), p: Math.round(p), f: Math.round(f), c: Math.round(c), cost, qty };
+      return { meals, calDate, kcal: Math.round(kcal), p: Math.round(p), f: Math.round(f), c: Math.round(c), cost, qty };
     }
 
     function calcWeekBudget() {
@@ -2728,6 +3507,8 @@
       const bud = calcWeekBudget();
       const eatenKcal = dayData.meals.filter(m => m.eaten).reduce((s, m) => s + m.kcal, 0);
       const eatenP = dayData.meals.filter(m => m.eaten).reduce((s, m) => s + m.p, 0);
+      const remKcal = Math.max(0, dayData.kcal - eatenKcal);
+      const remP = Math.max(0, dayData.p - eatenP);
       const over = bud.monthCost > BUDGET_CAP;
 
       document.getElementById('foodDays').innerHTML = DAYS_SHORT.map((lbl, idx) =>
@@ -2737,7 +3518,7 @@
       document.getElementById('foodSummaryCard').innerHTML =
         `<div class="card">` +
           `<div class="row">` +
-            `<div><span class="kicker">РАЦИОН · ${DAYS_SHORT[foodDay].toUpperCase()}</span><h2 class="tnum">${dayData.kcal} ккал</h2></div>` +
+            `<div><span class="kicker">РАЦИОН · ${DAYS_SHORT[foodDay].toUpperCase()} (${dayData.calDate.slice(5).split('-').reverse().join('.')})</span><h2 class="tnum">${dayData.kcal} ккал</h2></div>` +
             `<span class="pill ${over ? 'pill-coral' : 'pill-accent'} tnum">${Math.round(bud.monthCost)} / ${BUDGET_CAP} BYN</span>` +
           `</div>` +
           `<div class="macro-bars tnum">` +
@@ -2746,7 +3527,8 @@
             `<div class="macro-item"><div class="m-val">${dayData.c} г</div><div class="m-lbl">Углеводы</div></div>` +
           `</div>` +
           `<div class="bar-bg mt-2"><div class="bar-fg" style="width:${Math.min(100, Math.round((eatenKcal / Math.max(1, dayData.kcal)) * 100))}%"></div></div>` +
-          `<div class="row mt-1 muted tnum"><span>Съедено: ${eatenKcal} ккал · ${eatenP} г белка</span><span>${money(dayData.cost)} BYN/день</span></div>` +
+          `<div class="row mt-1 muted tnum"><span>Съедено: ${eatenKcal} ккал · ${eatenP} г Б</span><span>${money(dayData.cost)} BYN/день</span></div>` +
+          `<div class="muted tnum" style="font-size:12px; margin-top:2px;">Осталось до цели: <strong>${remKcal} ккал</strong> · <strong>${remP} г белка</strong></div>` +
         `</div>`;
 
       document.getElementById('foodMealsWrap').innerHTML = dayData.meals.map((m, idx) =>
@@ -2811,13 +3593,15 @@
       renderFood();
     }
     function toggleMealEaten(d, mIdx) {
-      const key = `${d}-${mIdx}`;
+      const key = `${dateForFoodDay(d)}-${mIdx}`;
       db.food.eaten[key] = !db.food.eaten[key];
+      tgHaptic('select');
       saveDB();
       renderFood();
     }
     function resetFoodDay() {
-      MEALS.forEach((_, idx) => { delete db.food.swap[`${foodDay}-${idx}`]; delete db.food.eaten[`${foodDay}-${idx}`]; });
+      const calDate = dateForFoodDay(foodDay);
+      MEALS.forEach((_, idx) => { delete db.food.swap[`${foodDay}-${idx}`]; delete db.food.eaten[`${calDate}-${idx}`]; });
       saveDB();
       renderFood();
       toast('Меню дня сброшено');
@@ -2880,12 +3664,13 @@
       const sel = document.getElementById('selStrengthEx');
       if (!sel) return;
       const prev = sel.value;
-      const list = allEx().filter(e => !e.bare);
+      const list = allEx().filter(e => !e.bare || e.kind !== 'core');
       sel.innerHTML = list.map(e => `<option value="${e.id}">${esc(e.muscle)} · ${esc(e.name)}</option>`).join('');
       if (prev && list.some(e => e.id === prev)) sel.value = prev;
     }
 
     function renderStrength() {
+      renderPlateauCard();
       document.getElementById('btnMetMax').className = 'btn-sm ' + (strengthMet === 'max' ? 'btn-accent' : 'btn-ghost');
       document.getElementById('btnMet1RM').className = 'btn-sm ' + (strengthMet === '1rm' ? 'btn-accent' : 'btn-ghost');
       document.getElementById('strengthTip').classList.remove('show');
@@ -2940,6 +3725,37 @@
           ).join('') +
         `</svg>` +
         `<div class="row muted" style="font-size:11.5px;"><span>${pts[0].date}</span><span>Нажми на точку</span><span>${pts[pts.length - 1].date}</span></div>`;
+
+    }
+
+    function renderPlateauCard() {
+      const box = document.getElementById('plateauCard');
+      if (!box) return;
+      const coreIds = [...new Set([...SLOTS[0], ...SLOTS[1]].map(s => s.ex))];
+      const rows = coreIds.map(id => {
+        const ex = getEx(id);
+        const hist = getExHistory(id, 6).reverse();
+        if (hist.length < 2) return null;
+        const score = h => {
+          const bestW = Math.max(...h.actual.map(z => z[0]));
+          const sumR = h.actual.reduce((s, z) => s + z[1], 0);
+          return bestW > 0 ? bestW * (1 + (sumR / h.actual.length) / 30) : sumR;
+        };
+        const first = score(hist[0]);
+        const last = score(hist[hist.length - 1]);
+        const diffPct = first > 0 ? Math.round(((last - first) / first) * 100) : 0;
+        let badge = '🟡 Плато', cls = 'pill-amber';
+        if (diffPct >= 3) { badge = `🟢 +${diffPct}%`; cls = 'pill-accent'; }
+        else if (diffPct <= -3) { badge = `🟠 ${diffPct}%`; cls = 'pill-coral'; }
+        const lastSets = hist[hist.length - 1].actual.map(([w, rp]) => `${ex.bare && w === 0 ? 'б/в' : fmt(w)}×${rp}`).join(' / ');
+        return `<div class="row tnum" style="padding:7px 0; border-bottom:1px solid var(--border); font-size:13px;">` +
+          `<div style="min-width:0; flex:1;"><strong>${esc(ex.name)}</strong><div class="muted" style="font-size:11.5px;">Крайняя: ${lastSets} (${hist.length} тр.)</div></div>` +
+          `<span class="pill ${cls}">${badge}</span>` +
+        `</div>`;
+      }).filter(Boolean);
+
+      box.innerHTML = `<span class="kicker">АНАЛИЗ ДИНАМИКИ (ДО 6 ТРЕНИРОВОК)</span>` +
+        (rows.length ? rows.join('') : `<div class="muted mt-1" style="font-size:13px;">Проведи минимум 2 тренировки по упражнению, чтобы увидеть статус прогресса или плато.</div>`);
     }
 
     function showStrengthTip(idx) {
@@ -2991,32 +3807,32 @@
           }).join('') +
           `</svg>`;
       }
-
-      // Current Week Muscle Table with Biological MEV/MAV/MRV Landmarks
+      // Current Week Granular Sub-Muscle Table with Biological MEV/MAV/MRV Landmarks
       const wkStart = curTurn() - (curTurn() % 2);
       const tbl = {};
-      MUSCLES.forEach(m => tbl[m] = [0, 0]);
+      SUB_MUSCLES.forEach(m => tbl[m] = [0, 0]);
       [0, 1].forEach(dIdx => {
         const t = wkStart + dIdx;
         if (t < curTurn()) {
           (db.history[t].rows || []).forEach(r => {
-            const m = getEx(r.exId).muscle;
-            if (tbl[m]) tbl[m][dIdx] += (r.actual || []).length;
+            const sub = getSubMuscle(getEx(r.exId));
+            if (tbl[sub]) tbl[sub][dIdx] += (r.actual || []).length;
           });
         } else {
           SLOTS[dIdx].forEach(sObj => {
             const mObj = slotModel(sObj, t);
-            if (tbl[mObj.ex.muscle]) tbl[mObj.ex.muscle][dIdx] += mObj.sets;
+            const sub = getSubMuscle(mObj.ex);
+            if (tbl[sub]) tbl[sub][dIdx] += mObj.sets;
           });
         }
       });
 
       let totA = 0, totB = 0;
-      const rowsHTML = MUSCLES.map(m => {
+      const rowsHTML = SUB_MUSCLES.map(m => {
         const [a, b] = tbl[m];
         const sum = a + b;
         totA += a; totB += b;
-        const lm = VOL_LANDMARKS[m] || { mev: 4, mav: 8, mrv: 12 };
+        const lm = VOL_LANDMARKS[m] || { mev: 3, mav: 6, mrv: 10 };
         const pct = Math.min(100, Math.round((sum / lm.mrv) * 100));
         let statusLbl = 'Оптимум (MAV)', barCol = 'var(--accent)';
         if (sum < lm.mev) { statusLbl = `Ниже MEV (<${lm.mev})`; barCol = 'var(--amber)'; }
@@ -3208,8 +4024,9 @@
       const muscle = document.getElementById('cExMuscle').value;
       const url = document.getElementById('cExUrl').value.trim() || `https://www.muscleandstrength.com/exercises`;
       const tip = document.getElementById('cExTip').value.trim() || 'Контролируй амплитуду и темп движения.';
+      const subMap = { 'Грудь': 'Грудь', 'Спина': 'Спина', 'Ноги': 'Квадрицепсы', 'Плечи': 'Средние дельты', 'Руки': 'Бицепс', 'Пресс': 'Пресс' };
       db.customEx.push({
-        id: 'c' + Date.now(), name, muscle, kind: 'iso', initW: 15, step: 1, range: [10, 15],
+        id: 'c' + Date.now(), name, muscle, sub: subMap[muscle] || muscle, equip: 'dumbbell', kind: 'iso', initW: 12, step: 1, range: [10, 15],
         tips: [tip], mistake: 'Слишком большой вес в ущерб технике.', url
       });
       saveDB();
@@ -3220,17 +4037,68 @@
     }
 
     /* =========================================================
-       11. TEST / RESET MENU, BACKUP & DEMO DATA
+       11. TEST / RESET MENU, RACKS EDITOR, BACKUP & DEMO DATA
        ========================================================= */
-    function openTestResetModal() {
-      const tgInfo = IS_TG
-        ? '<div class="muted mb-2" style="font-size:12.5px; color:var(--accent);">✓ Запущено в Telegram Mini App · Облачное сохранение активно</div>'
-        : '<div class="muted mb-2" style="font-size:12.5px;">Локальный режим браузера · В Telegram автоматически включится CloudStorage и Haptics</div>';
+    function openRacksModal() {
+      const r = getGymRacks();
       openModal(`
-        <span class="kicker">МЕНЮ, ТЕСТИРОВАНИЕ И ИНСТРУМЕНТЫ</span>
+        <span class="kicker">ОБОРУДОВАНИЕ ТВОЕГО ЗАЛА</span>
+        <h3 class="mb-2">Доступные веса снарядов</h3>
+        <p class="muted mb-2" style="font-size:12.5px;">Алгоритм будет выбирать веса строго из этого списка (никаких «6,9 кг»).</p>
+        <label class="muted">Гантели, кг через запятую. Дробные веса укажи с точкой</label>
+        <textarea id="inpRackDb" rows="3" class="mt-1 mb-2 tnum">${r.dumbbell.join(', ')}</textarea>
+        <div class="row-gap mb-2">
+          <div>
+            <label class="muted">Шаг штанги (кг)</label>
+            <input id="inpRackBar" type="number" step="0.25" min="0.5" max="10" value="${r.barbellStep}" class="mt-1 tnum" />
+          </div>
+          <div>
+            <label class="muted">Шаг тренажёров (кг)</label>
+            <input id="inpRackMac" type="number" step="0.5" min="1" max="10" value="${r.machineStep}" class="mt-1 tnum" />
+          </div>
+        </div>
+        <div class="row-gap mt-2">
+          <label class="muted">Мин. штанга, кг<input id="barMin" type="number" min="0" step="0.25" value="${r.barMin}"></label>
+          <label class="muted">Мин. тренажёр, кг<input id="machineMin" type="number" min="0" step="0.25" value="${r.machineMin}"></label>
+        </div>
+        <label class="muted">Мин. гриф для бицепса, кг<input id="curlMin" type="number" min="0" step="0.25" value="${r.curlMin}"></label>
+        <p class="muted">0 сохраняет старый минимум в один шаг. Задай массу доступного грифа и первой плитки. Для приседаний с блином и гравитрона доступен ноль. Если текущая база ниже минимума, подбери другой снаряд вручную.</p>
+        <div class="row-gap mt-2">
+          <button class="btn-accent" onclick="saveRacks()">Сохранить</button>
+          <button class="btn-ghost" onclick="closeModal()">Отмена</button>
+        </div>
+      `);
+    }
+
+    function saveRacks() {
+      const raw = (document.getElementById('inpRackDb').value || '').split(/[,\s;]+/)
+        .map(s => pNum(s)).filter(n => n !== null && n > 0);
+      const unique = [...new Set(raw)].sort((a, b) => a - b);
+      const barStep = pNum(document.getElementById('inpRackBar').value) || 2.5;
+      const macStep = pNum(document.getElementById('inpRackMac').value) || 2.5;
+      if (unique.length < 3) { toast('Укажи минимум 3 веса гантелей'); return; }
+      const curlMin=Number(document.getElementById('curlMin').value),barMin=Number(document.getElementById('barMin').value),machineMin=Number(document.getElementById('machineMin').value);
+      if(![barMin,machineMin,curlMin].every(v=>Number.isFinite(v)&&v>=0&&v<=500)||!(barStep>=0.5&&barStep<=10&&macStep>=1&&macStep<=10))return toast('Проверь минимумы и шаги');
+      db.racks = { dumbbell: unique, barbellStep: barStep, machineStep: macStep,barMin,machineMin,curlMin };
+      saveDB();
+      closeModal();
+      renderWorkout();
+      toast('Веса оборудования сохранены');
+    }
+
+    function openTestResetModal() {
+      const syncTs = lastSyncAt ? new Date(lastSyncAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '—';
+      const rev = db.meta?.revision || 0;
+      const tgInfo = supportsTG('6.9') && TG.CloudStorage
+        ? `<div class="muted mb-2 tnum" style="font-size:12.5px; color:${cloudReadFailed ? 'var(--coral)' : 'var(--accent)'};">${cloudReadFailed ? '⚠ Ошибка чтения облака' : `✓ Telegram Cloud (слот ${activeCloudSlot.toUpperCase()})`} · рев. #${rev} · синхр. ${syncTs}</div>`
+        : `<div class="muted mb-2 tnum" style="font-size:12.5px;">Локальный режим · рев. #${rev}</div>`;
+      openModal(`
+        <span class="kicker">МЕНЮ, ОБОРУДОВАНИЕ И БЕЗОПАСНОСТЬ</span>
         <h3 class="mb-2">Управление KINETIC</h3>
         ${tgInfo}
         <div style="display:flex; flex-direction:column; gap:8px;">
+          ${supportsTG('6.9') && TG.CloudStorage ? `<button class="btn-ghost btn-block" onclick="closeModal(); tgLoadCloud(()=>{ loadDB(); initStrengthSel(); renderAll(); toast('Синхронизация завершена'); });">☁ Повторить синхронизацию с Telegram</button>` : ''}
+          <button class="btn-ghost btn-block" onclick="closeModal(); openRacksModal();">🏋 Веса моего зала (гантели / штанга)</button>
           <button class="btn-ghost btn-block" onclick="closeModal(); openPlateModal(40, 'Штанга', true);">⚖ Калькулятор блинов и разминки</button>
           <button class="btn-accent btn-block" onclick="closeModal(); askLoadDemo();">📊 Загрузить демо-данные (4 недели)</button>
           <button class="btn-ghost btn-block" onclick="runManualRecalc()">🔧 Пересчитать историю по био-модели</button>
@@ -3308,6 +4176,7 @@
         db.draft = {};
         const now = Date.now();
         for (let t = 0; t < 8; t++) {
+          db.draft = {}; db.draftMeta = {readiness:'normal'};
           const daySlots = SLOTS[t % 2];
           const models = daySlots.map(sObj => {
             const m = slotModel(sObj, t);
@@ -3317,10 +4186,8 @@
               ...m,
               rpe,
               completedSets,
-              actualSum: m.sets * m.reps,
-              minCheckedW: m.w,
-              maxCheckedW: m.w,
-              weightBelowPlan: false,
+              compState: 'full',
+              ...evalSetsMetrics(completedSets, m, m.ex, m.isFirstTime, t),
               isDone: true
             };
           });
@@ -3336,6 +4203,7 @@
             }))
           });
         }
+        db.draft = {};
         db.body = {};
         [63.2, 63.5, 63.9, 64.1, 64.6, 65.0].forEach((w, i) => {
           const d = new Date(now - (6 - i) * 5 * 86400000);
@@ -3409,12 +4277,12 @@
     function openModal(html) {
       document.getElementById('modalSheet').innerHTML = html;
       document.getElementById('modalBg').classList.add('open');
-      if (IS_TG) TG.BackButton?.show();
+      if (supportsTG('6.1')) TG.BackButton?.show();
     }
 
     function closeModal() {
       document.getElementById('modalBg').classList.remove('open');
-      if (IS_TG) TG.BackButton?.hide();
+      if (supportsTG('6.1')) TG.BackButton?.hide();
     }
 
     let modalOkCb = null;
@@ -3455,6 +4323,125 @@
       renderHistory();
       renderBase();
       tickTimer();
+    }
+
+    /* =========================================================
+       13. REGRESSION TEST SUITE (KINETIC V9.1 ENGINE)
+       ========================================================= */
+    function runRegressionTests() {
+      const snap = JSON.stringify(db);
+      const snapTurn = viewTurn;
+      const results = [];
+      const assert = (name, cond, detail = '') => results.push({ name, pass: !!cond, detail });
+
+      try {
+        // Test 1: Two-step confirmation for manual weight jump on single working set (1/2 -> accepted on 2nd session)
+        db = makeDefault();
+        db.history = [{
+          date: '01.01.2026', turn: 0, status: 'ok', readiness: 'normal',
+          rows: [{
+            slot: 'A3', exId: 'e3', sets: 1, reps: 10, w: 6, actual: [[6, 10]], rpe: 'ok',
+            next: { w: 6, sets: 1, reps: 11, wins: 1, fails: 0, weightStreak: 0, pendingWeight: null, pendingWeightCount: 0, calibrated: true, badge: '', note: '' }
+          }]
+        }];
+        // Session 2 (turn 2): manual step-up 6 -> 7 kg in 1 working set -> pendingWeight = 7, count = 1, base stays 6
+        db.history.push({turn:1,rows:[]});
+        const sObjA3 = SLOTS[0].find(s => s.s === 'A3');
+        db.draft = { A3: { exId: 'e3', sets: [['7', '10']], checked: { 0: true }, rpe: 'ok' } };
+        let m1 = slotModel(sObjA3, 2);
+        let nx1 = computeNext([m1], 2, 'ok', 'normal')[0];
+        assert('1a. Скачок 6→7 кг в 1 подходе ставит pendingWeight=7 (1/2)', nx1.w === 6 && nx1.pendingWeight === 7 && nx1.pendingWeightCount === 1, JSON.stringify(nx1));
+
+        db.history.push({
+          date: '08.01.2026', turn: 2, status: 'ok', readiness: 'normal',
+          rows: [{ slot: 'A3', exId: 'e3', sets: 1, reps: 11, w: 7, actual: [[7, 10]], rpe: 'ok', next: nx1 }]
+        });
+        assert('1b. basePlan сохраняет pendingWeight=7 и count=1', basePlan('e3').pendingWeight === 7 && basePlan('e3').pendingWeightCount === 1);
+
+        // Session 3 (turn 4): repeat 7 kg × 10 -> accepted as new base 7 kg
+        db.draft = { A3: { exId: 'e3', sets: [['7', '10']], checked: { 0: true }, rpe: 'ok' } };
+        db.history.push({turn:3,rows:[]});
+        let m2 = slotModel(sObjA3, 4);
+        let nx2 = computeNext([m2], 4, 'ok', 'normal')[0];
+        assert('1c. Повторное выполнение 7 кг принимает новую базу (w=7, pendingWeight=null)', nx2.w === 7 && nx2.pendingWeight === null && nx2.pendingWeightCount === 0, JSON.stringify(nx2));
+
+        // Test 1d: Changing weight (e.g. to 8 kg) resets previous pendingWeight=7 and starts 1/2 for 8 kg
+        db.draft = { A3: { exId: 'e3', sets: [['8', '10']], checked: { 0: true }, rpe: 'ok' } };
+        let mChange = slotModel(sObjA3, 4);
+        let nxChange = computeNext([mChange], 4, 'ok', 'normal')[0];
+        assert('1d. Смена веса 7→8 кг сбрасывает прошлый pending и ставит 8 кг (1/2)', nxChange.w === 6 && nxChange.pendingWeight === 8 && nxChange.pendingWeightCount === 1);
+
+        // Test 1e: Hard rating (RIR 0-1) on second attempt cancels pendingWeight
+        db.draft = { A3: { exId: 'e3', sets: [['7', '10']], checked: { 0: true }, rpe: 'hard' } };
+        let mHard = slotModel(sObjA3, 4);
+        let nxHard = computeNext([mHard], 4, 'ok', 'normal')[0];
+        assert('1e. Оценка Тяжело на повторе сбрасывает pendingWeight', nxHard.w === 6 && nxHard.pendingWeight === null && nxHard.pendingWeightCount === 0);
+
+        // Test 1f: Deload preserves pendingWeight for return after deload
+        db.draft = { A3: { exId: 'e3', sets: [['5', '8']], checked: { 0: true }, rpe: 'easy' } };
+        db.history.push({turn:4,rows:[]},{turn:5,rows:[]});
+        let mDeload = slotModel(sObjA3, 6); // week 4 = Deload
+        let nxDeload = computeNext([mDeload], 6, 'ok', 'normal')[0];
+        assert('1f. Разгрузка (Deload) сохраняет pendingWeight=7 до рабочей недели', nxDeload.w === 6 && nxDeload.pendingWeight === 7 && nxDeload.pendingWeightCount === 1);
+
+        // Test 2: Warm-up set before single working set does NOT bypass 1-set confirmation
+        db.draft = { A3: { exId: 'e3', sets: [['4', '10'], ['7', '10']], checked: { 0: true, 1: true }, rpe: 'ok' } };
+        db.history.length=4;
+        let mWarm = slotModel(sObjA3, 4);
+        let nxWarm = computeNext([mWarm], 4, 'ok', 'normal')[0];
+        assert('2. Разминка (4×10) перед единственным рабочим (7×10) не обходит подтверждение', mWarm.workSetCount === 1 && nxWarm.w === 7 && nxWarm.pendingWeight === null);
+
+        // Fresh 1-set jump with warm-up (no prior pendingWeight) still requires 1/2 confirmation
+        db.history.length=2; // back to base 6 kg, pendingWeight = null
+        db.draft = { A3: { exId: 'e3', sets: [['4', '10'], ['7', '10']], checked: { 0: true, 1: true }, rpe: 'ok' } };
+        let mWarmFresh = slotModel(sObjA3, 2);
+        let nxWarmFresh = computeNext([mWarmFresh], 2, 'ok', 'normal')[0];
+        assert('2b. Первая попытка 7 кг с разминкой 4 кг ставит подтверждение (1/2)', mWarmFresh.workSetCount === 1 && nxWarmFresh.w === 6 && nxWarmFresh.pendingWeight === 7 && nxWarmFresh.pendingWeightCount === 1);
+
+        // Test 3: Assisted exercise (Gravitron e25) reaching 0 kg stays at 0 kg (no +5 kg added load)
+        db = makeDefault();
+        db.history = [{
+          date: '01.01.2026', turn: 0, status: 'ok', readiness: 'normal',
+          rows: [{
+            slot: 'A2', exId: 'e25', sets: 2, reps: 12, w: 0, actual: [[0, 12], [0, 12]], rpe: 'ok',
+            next: { w: 0, sets: 2, reps: 12, wins: 1, fails: 0, weightStreak: 0, pendingWeight: null, pendingWeightCount: 0, calibrated: true, badge: '', note: '' }
+          }]
+        }];
+        db.history.push({turn:1,rows:[]});
+        const sObjGrav = { s: 'A2', ex: 'e25', alt: null };
+        db.draft = { A2: { exId: 'e25', sets: [['0', '12'], ['0', '12']], checked: { 0: true, 1: true }, rpe: 'ok' } };
+        let mGrav = slotModel(sObjGrav, 2);
+        let nxGrav = computeNext([mGrav], 2, 'ok', 'normal')[0];
+        assert('3. Гравитрон на 0 кг компенсации не получает +5 кг отягощения', nxGrav.w === 0, `w=${nxGrav.w}`);
+
+        // Test 4: recalculateHistory preserves two-step pendingWeight confirmation
+        db = makeDefault();
+        db.history = [
+          {
+            date: '01.01.2026', turn: 0, status: 'ok', readiness: 'normal',
+            rows: [{ slot: 'A3', exId: 'e3', sets: 1, reps: 10, w: 6, actual: [[6, 10]], rpe: 'ok', next: null }]
+          },
+          {
+            date: '08.01.2026', turn: 2, status: 'ok', readiness: 'normal',
+            rows: [{ slot: 'A3', exId: 'e3', sets: 1, reps: 11, w: 7, actual: [[7, 10]], rpe: 'ok', next: null }]
+          },
+          {
+            date: '15.01.2026', turn: 4, status: 'ok', readiness: 'normal',
+            rows: [{ slot: 'A3', exId: 'e3', sets: 1, reps: 11, w: 7, actual: [[7, 10]], rpe: 'ok', next: null }]
+          }
+        ];
+        recalculateHistory();
+        const r1 = db.history[1].rows[0].next;
+        const r2 = db.history[2].rows[0].next;
+        assert('4. recalculateHistory корректно воспроизводит 1/2 и принятие новой базы', r1.w === 6 && r1.pendingWeight === 7 && r1.pendingWeightCount === 1 && r2.w === 7 && r2.pendingWeight === null);
+      } finally {
+        db = JSON.parse(snap);
+        viewTurn = snapTurn;
+      }
+
+      const failed = results.filter(r => !r.pass);
+      if (failed.length) console.error('KINETIC regression failures:', failed);
+      return { ok: failed.length === 0, passed: results.length - failed.length, total: results.length, results };
     }
 
     // Boot Application
